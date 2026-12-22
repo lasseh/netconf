@@ -15,6 +15,7 @@ import (
 	"github.com/carlmjohnson/be"
 
 	"github.com/lasseh/netconf"
+	"github.com/lasseh/netconf/junos"
 	"github.com/lasseh/netconf/rpc"
 )
 
@@ -115,9 +116,11 @@ func needs(t *testing.T, session *netconf.Session, capability string) {
 func skipIfCandidateTaken(t *testing.T, session *netconf.Session) {
 	t.Helper()
 	ctx := testCtx(t)
-	if err := (rpc.Lock{Target: rpc.Candidate}).Exec(ctx, session); err != nil {
+	err := rpc.Lock{Target: rpc.Candidate}.Exec(ctx, session)
+	if errors.Is(err, netconf.ErrLockDenied) || errors.Is(err, junos.ErrCandidateModified) {
 		t.Skipf("the candidate is not free, skipping test: %v", err)
 	}
+	be.NilErr(t, err)
 	be.NilErr(t, rpc.Unlock{Target: rpc.Candidate}.Exec(ctx, session))
 }
 
