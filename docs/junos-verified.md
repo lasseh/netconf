@@ -326,8 +326,9 @@ Two tests accept the behavior of either release:
 
 ### Advertised capabilities
 
-With no options set under `system services netconf`, these four devices
-advertise the same fifteen capabilities:
+With no options set under `system services netconf`, vJunos-router 26.2
+and 23.4R2-S2.1, vJunos-switch 26.2 and vJunosEvolved 26.2 advertise the
+same fifteen capabilities:
 
 - `base:1.0`, `:candidate:1.0`, `:confirmed-commit:1.0`, `:validate:1.0`
   and `:url:1.0` with the schemes http, ftp and file, each under
