@@ -231,7 +231,7 @@ These have not run against a device through this library:
 - loading and committing a named instance of the ephemeral database,
   `junos.OpenConfiguration` with `EphemeralInstance`
 - `junos.Change.Synchronize` and `junos.CommitConfiguration.Synchronize`
-  on a device with two routing engines
+  on a device with two routing engines, dry runs included
 - an operation sent to a routing engine that is not the master
 - `junos.LoadConfiguration` with a `URL` for an ftp or http location. The
   integration suite loads a file by its path on the device.

@@ -1,8 +1,9 @@
 // Package netconf is a client for the NETCONF network management protocol
 // (RFC 6241).
 //
-// A [Session] runs over a [transport.Transport], which the transport/ssh and
-// transport/tls packages provide.  [Open] performs the hello exchange:
+// A [Session] runs over a [transport.Transport], which the transport/ssh,
+// transport/tls and transport/command packages provide.  [Open] performs the
+// hello exchange:
 //
 //	tr, err := ncssh.DialHost(ctx, "router1.example.net")
 //	if err != nil { ... }

@@ -80,7 +80,9 @@ func NewTransport(conn *tls.Conn) *Transport {
 // closeWait is how long Close gives close_notify before it closes the socket.
 const closeWait = time.Second
 
-// Close will close the transport and the underlying TLS connection.
+// Close will close the transport and the underlying TLS connection.  It ends a
+// read and a write that are blocked, and waits a bounded time for a device that
+// has stopped reading.
 //
 // tls.Conn.Close takes the write lock for its close_notify before it sets a
 // deadline, and a read that answers a device's KeyUpdate holds that lock through

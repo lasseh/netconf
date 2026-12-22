@@ -363,7 +363,7 @@ func (s *Session) ClientCaps() *CapabilitySet {
 }
 
 // ServerCaps will return the capabilities returned by the server in
-// it's hello message.
+// its hello message.
 func (s *Session) ServerCaps() *CapabilitySet {
 	return &s.serverCaps
 }

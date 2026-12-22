@@ -51,11 +51,11 @@ const (
 	// Running configuration datastore. Required by RFC6241.
 	Running Datastore = "running"
 
-	// Candidate configuration configuration datastore.  Supported with the
+	// Candidate configuration datastore.  Supported with the
 	// `:candidate` capability defined in RFC6241 section 8.3.
 	Candidate Datastore = "candidate"
 
-	// Startup configuration configuration datastore.  Supported with the
+	// Startup configuration datastore.  Supported with the
 	// `:startup` capability defined in RFC6241 section 8.7.
 	Startup Datastore = "startup"
 )
@@ -141,7 +141,8 @@ func (op GetConfig) MarshalXML(e *xml.Encoder, _ xml.StartElement) error {
 }
 
 // Exec issues the operation on session and returns the configuration: the
-// content of the reply's <data> element.
+// content of the reply's <data> element.  For a namespace prefix declared
+// outside it, see [Get.Exec].
 func (op GetConfig) Exec(ctx context.Context, session *netconf.Session) ([]byte, error) {
 	return data(ctx, session, op, "get-config")
 }
@@ -224,7 +225,7 @@ const (
 type TestOption string
 
 const (
-	// TestThenSet will validate the configuration and only if is is valid then
+	// TestThenSet will validate the configuration and only if it is valid then
 	// apply the configuration to the datastore.
 	TestThenSet TestOption = "test-then-set"
 
@@ -344,10 +345,10 @@ func (rpc EditConfig) Exec(ctx context.Context, session *netconf.Session) error 
 //
 // A `<config>` element defining a full config can be used as the source.
 //
-// If a device supports the `:url` capability than a [URL] object can be used
+// If a device supports the `:url` capability then a [URL] object can be used
 // for the source or target datastore.
 //
-// [RFC6241 7.3] https://www.rfc-editor.org/rfc/rfc6241.html#section-7.3
+// [RFC6241 7.3]: https://www.rfc-editor.org/rfc/rfc6241.html#section-7.3
 type CopyConfig struct {
 	Source       Source
 	Target       Target

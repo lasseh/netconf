@@ -205,7 +205,8 @@ with `errors.As` for the types `netconf.RPCErrors`, `netconf.RPCError`,
 | `*netconf.SyntaxError` | A reply or element that is not XML, see [Malformed XML from the device](sessions.md#malformed-xml-from-the-device) |
 | `context.DeadlineExceeded`, `context.Canceled` | The context of the operation ended first |
 | `netconf.ErrClosed` | The session is over. It wraps the cause from `Session.Err`, if any |
-| `netconf.ErrMessageTooLarge`, `netconf.ErrMessageStalled`, `netconf.ErrNotificationOverflow`, `ncssh.ErrKeepalive` | Why the session ended, also in `Session.Err()`, see [Session lifetime](sessions.md#session-lifetime) |
+| `netconf.ErrMessageTooLarge`, `netconf.ErrMessageShape`, `netconf.ErrMessageStalled`, `netconf.ErrNotificationOverflow`, `ncssh.ErrKeepalive` | Why the session ended, also in `Session.Err()`, see [Session lifetime](sessions.md#session-lifetime) |
+| `transport.ErrEndOfMsgInPayload` | The request contains `]]>]]>` and the session has no chunked framing. Nothing was sent |
 | `netconf.ErrNoNotifHandler` | `rpc.CreateSubscription` on a session opened without `netconf.WithNotifHandler`, see [Notifications](sessions.md#notifications) |
 | `netconf.ErrHello`, `*netconf.HelloError` | `netconf.Open`, see [When connecting fails](connecting.md#when-connecting-fails) |
 | `junos.ErrNotConfirmed`, `junos.ErrCommitUnknown`, `junos.ErrCommitPending` | `junos.Change.Apply`, see [Changing configuration](junos.md#changing-configuration) |
