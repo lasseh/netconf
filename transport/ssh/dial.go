@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
@@ -367,12 +368,18 @@ func WithCommand(command string) DialOption {
 // WithClientConfig lets fn adjust the ssh.ClientConfig DialHost built, right
 // before connecting.  Use it for settings DialHost has no option for, such
 // as the key exchange, cipher and host key algorithms an old device needs.
+//
+// What fn sets wins, but DialHost sets up a host key check and a login before
+// it calls fn, and fails when it finds nothing for one of them, such as no
+// known_hosts file.  So with a HostKeyCallback set by fn give
+// WithInsecureIgnoreHostKey as well, and with an Auth WithPassword("").
 func WithClientConfig(fn func(*ssh.ClientConfig)) DialOption {
 	return dialOptionFunc(func(cfg *dialConfig) { cfg.tweak = fn })
 }
 
-// WithKeepalive sends an SSH keepalive request every interval and closes the
-// transport after maxMissed consecutive requests went unanswered, so a
+// WithKeepalive sends an SSH keepalive request every interval, unless one is
+// still waiting for its answer, and closes the transport when the answer has
+// not come after maxMissed intervals, so a
 // silently dead peer surfaces as a closed session instead of RPCs that hang
 // until their context expires.  maxMissed below 1 is treated as 1.
 //
@@ -850,6 +857,8 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 	var (
 		methods    []ssh.AuthMethod
 		closeAgent = func() {}
+		// skipped is why key files that are there were of no use
+		skipped string
 	)
 
 	// Keys the caller named must work; everything else is best effort.
@@ -877,8 +886,12 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 		}
 		for _, kf := range identities {
 			// missing, or encrypted and thus expected to be in the agent
-			if signer, err := loadSigner(kf); err == nil {
+			signer, err := loadSigner(kf)
+			switch {
+			case err == nil:
 				signers = append(signers, signer)
+			case !errors.Is(err, fs.ErrNotExist):
+				skipped += "; " + err.Error()
 			}
 		}
 	}
@@ -951,7 +964,7 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 		if cfg.namedSigners {
 			return nil, nil, errors.New("no ssh authentication method configured: WithSigner was given no signer")
 		}
-		return nil, nil, errors.New("no ssh authentication method configured")
+		return nil, nil, fmt.Errorf("no ssh authentication method configured%s", skipped)
 	}
 	return methods, closeAgent, nil
 }

@@ -409,7 +409,7 @@ func TestDialHost_KeepaliveClosesDeadPeer(t *testing.T) {
 	case err := <-done:
 		// and the read says what happened to it
 		be.True(t, errors.Is(err, ErrKeepalive))
-		be.Equal(t, "ssh keepalive gave up on the device: 2 probes in a row went unanswered for 20ms each", err.Error())
+		be.Equal(t, "ssh keepalive gave up on the device: no answer to a probe for 2 intervals of 20ms", err.Error())
 	case <-time.After(5 * time.Second):
 		t.Fatal("keepalive did not close the transport")
 	}
@@ -762,4 +762,60 @@ func TestExpandHome(t *testing.T) {
 
 	_, err := environment{}.expandHome("~/x")
 	be.Nonzero(t, err)
+}
+
+// A device that answers every probe late is slow and not gone.
+func TestKeepalive_SlowAnswers(t *testing.T) {
+	const interval = 40 * time.Millisecond
+	srv := newTestServer(t)
+	go func() {
+		conn, err := srv.listener.Accept()
+		if err != nil {
+			return
+		}
+		_, chans, reqs, err := ssh.NewServerConn(conn, srv.config)
+		if err != nil {
+			return
+		}
+		go func() {
+			for req := range reqs {
+				time.Sleep(interval + interval/2)
+				_ = req.Reply(false, nil)
+			}
+		}()
+		for newChannel := range chans {
+			if ch, asked, err := newChannel.Accept(); err == nil {
+				go func() { _, _ = io.Copy(io.Discard, ch) }()
+				go func() {
+					for req := range asked {
+						_ = req.Reply(true, nil)
+					}
+				}()
+			}
+		}
+	}()
+	host, port := hostPort(t, srv.Addr())
+	tr, err := DialHost(t.Context(), host, WithPort(port), WithPassword(""), WithInsecureIgnoreHostKey(), WithKeepalive(interval, 5))
+	be.NilErr(t, err)
+	select {
+	case <-tr.closed:
+		t.Fatalf("closed on a device that answers: %v", tr.because(nil))
+	case <-time.After(20 * interval):
+	}
+	be.NilErr(t, tr.Close())
+}
+
+// With no way to log in, the error names the key file that was no help.
+func TestDialHost_EncryptedIdentityOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SSH_AUTH_SOCK", "")
+	key, _ := writeKey(t, "secret")
+	config := filepath.Join(home, "config")
+	be.NilErr(t, os.WriteFile(config, []byte("IdentityFile "+key+"\nIdentityFile "+home+"/none\n"), 0o600))
+
+	_, err := DialHost(t.Context(), "127.0.0.1", WithSSHConfig(config), WithInsecureIgnoreHostKey())
+	be.Nonzero(t, err)
+	be.In(t, "no ssh authentication method configured; failed to parse private key "+key, err.Error())
+	be.False(t, strings.Contains(err.Error(), home+"/none"))
 }

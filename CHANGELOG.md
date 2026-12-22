@@ -72,6 +72,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for a message. A session ends at the first error and never read on.
 - `Framer.DebugCapture` goes on without a writer that fails. A full disk
   under the capture ended the session.
+- `ncssh.WithKeepalive` no longer gives up on a device that answers every
+  request, but later than one interval. It counts the intervals without an
+  answer to the request that waits, and sends no other in the meantime. A dead
+  device is given up on as fast as before.
+- A dial with no way to log in names the key files that it found and could not
+  use, such as one with a passphrase and no agent.
 
 ## v0.1.3 - 2026-11-09
 

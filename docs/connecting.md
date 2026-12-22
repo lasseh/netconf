@@ -37,10 +37,10 @@ change its defaults:
 | `WithHostKey(keys...)` | Hold the device to one of these host keys. |
 | `WithHostKeyCallback(fn)` | Check the device's host key with `fn`, in place of the known hosts. |
 | `WithInsecureIgnoreHostKey()` | Skip the host key check of the device. |
-| `WithKeepalive(interval, maxMissed)` | Send an SSH keepalive every `interval`. After `maxMissed` misses in a row, the session ends with `ncssh.ErrKeepalive`. Off by default. |
+| `WithKeepalive(interval, maxMissed)` | Send an SSH keepalive every `interval`. With no answer for `maxMissed` intervals, the session ends with `ncssh.ErrKeepalive`. Off by default. |
 | `WithCommand(command)` | Start NETCONF with a command, not the `netconf` subsystem. |
 | `WithDialer(fn)` | Make the first connection yourself. |
-| `WithClientConfig(fn)` | Change the built `ssh.ClientConfig`, such as the algorithms of an old device. `fn` runs last, so its `HostKeyCallback`, `HostKeyAlgorithms` or `Auth` wins. |
+| `WithClientConfig(fn)` | Change the built `ssh.ClientConfig`, such as the algorithms of an old device. `fn` runs last, so its `HostKeyCallback`, `HostKeyAlgorithms` or `Auth` wins. The dial still fails before `fn` runs when it finds no known hosts or no login of its own, so give `WithInsecureIgnoreHostKey` next to a `HostKeyCallback` and `WithPassword("")` next to an `Auth`. |
 
 Paths given to `WithSSHConfig`, `WithPrivateKeyFile` and `WithKnownHosts`
 are used as written. A leading `~` is not expanded, so
@@ -210,6 +210,13 @@ blocks, with any criteria after `Match host` read as more host patterns.
 Any other `Match`, such as `Match user`, fails every dial with that file,
 also from an included file, with an error that starts with
 `failed to parse ssh config`.
+
+The SSH config is read less exactly than OpenSSH reads it. Separate the
+patterns of a `Host` line with spaces, not tabs, write no quotes around
+them, and none with a comma after `Match host`: such a pattern matches no
+host, and the block is passed over without an error. A `?` at the end of a
+pattern also matches no character, so `sw?` takes `sw` too. A space or a
+comment behind the path of an `Include` fails the dial.
 
 `/etc/ssh/ssh_config` is not read, and every other directive is ignored,
 including these:

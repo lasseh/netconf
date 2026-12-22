@@ -214,7 +214,7 @@ func TestKeepalive_EndsSessionWithCause(t *testing.T) {
 
 	recvWithin(t, session.Done(), "the keepalive to end the session")
 	be.True(t, errors.Is(session.Err(), ErrKeepalive))
-	be.In(t, "ssh keepalive gave up on the device: 3 probes in a row went unanswered for 20ms each", session.Err().Error())
+	be.In(t, "ssh keepalive gave up on the device: no answer to a probe for 3 intervals of 20ms", session.Err().Error())
 
 	// and so does every operation after that
 	_, err = session.ExecReply(t.Context(), "<get/>")
