@@ -176,19 +176,13 @@ version can change them. The supported Go releases are the two newest,
 which are the ones the Go project supports. CI tests with the release
 that go.mod requires and with the newest.
 
-- Unit tests run with the race detector. Framing, the receive path and
-  reply parsing have fuzz targets. Every transport passes the conformance
-  suite in `transport/transporttest`.
-- The unit tests replay replies captured from Junos 25.4 on an EX4100,
-  Junos 26.2 on a vJunos-router and a vJunos-switch, and Junos OS Evolved
-  26.2 on a vJunosEvolved.
-- In recorded lab runs over end-of-message framing, every integration test
-  has passed, commits included, against Junos 26.2 on vJunos-router and
-  vJunos-switch, Junos OS Evolved 26.2 on vJunosEvolved, and Junos
-  23.4R2-S2.1 on vJunos-router. Over chunked framing to Junos, that holds
-  only for vJunos-router 26.2 with an earlier chunk writer.
-- CI runs the integration suite against
-  [netopeer2](https://github.com/CESNET/netopeer2) only, not against Junos.
+CI runs the unit tests, which replay replies captured from Junos and Junos
+OS Evolved, and the integration suite against
+[netopeer2](https://github.com/CESNET/netopeer2). It does not run against
+Junos. In recorded lab runs over end-of-message framing, every integration
+test has passed, commits included, against Junos 26.2 and 23.4R2-S2.1 and
+Junos OS Evolved 26.2. Over chunked framing to Junos, that is recorded only
+for an earlier chunk writer.
 
 [What is verified against Junos](docs/junos-verified.md#platform-and-release-summary)
 says what each run covered and lists the Junos limits the library does not

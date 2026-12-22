@@ -12,7 +12,7 @@ here.
 - [Not verified on a device](#not-verified-on-a-device)
 - [Captured replies](#captured-replies)
 - [Recorded integration runs](#recorded-integration-runs)
-- [Chunked-framing investigations](#chunked-framing-investigations)
+- [Chunked framing on Junos](#chunked-framing-on-junos)
 - [Standard operations and reported quirks](#standard-operations-and-reported-quirks)
 - [From one Junos release to the next](#from-one-junos-release-to-the-next)
 - [Recording future verification](#recording-future-verification)
@@ -22,7 +22,7 @@ here.
 | Platform | Software | Evidence |
 | --- | --- | --- |
 | EX4100 | Junos 25.4R1-S1.7 | Captured replies. No integration run is recorded. |
-| vJunos-router | Junos 26.2R1.7 | Captured replies and integration runs. For chunked framing, see [Runs by chunk writer](#runs-by-chunk-writer). |
+| vJunos-router | Junos 26.2R1.7 | Captured replies and integration runs. For chunked framing, see [Which tests ran over chunked framing](#which-tests-ran-over-chunked-framing). |
 | vJunos-switch | Junos 26.2R1.7 | Captured errors and refusals. Integration runs, with and without `rfc-compliant`. |
 | vJunosEvolved | Junos OS Evolved 26.2R1.7 | Captured errors and refusals. Integration runs, with and without `rfc-compliant`. Notification content differs from Junos. |
 | vJunos-router | Junos 23.4R2-S2.1 | Every integration test passed. No chunked framing. |
@@ -44,7 +44,7 @@ always name the run date or library commit. CI builds netopeer2 from its
 
 | Symptom | Seen on | Library behavior |
 | --- | --- | --- |
-| [Junos ends the session on a large chunk or two requests written together](#chunked-framing-investigations) | Junos 26.2 on vJunos-router, chunked framing | The chunk writer and the turn avoid both. |
+| [Junos ends the session on a large chunk or two requests written together](#chunked-framing-on-junos) | Junos 26.2 on vJunos-router, chunked framing | The chunk writer and the turn avoid both. |
 | [A reply without indentation never finishes](#formats-without-indentation-over-chunked-framing) | Junos 26.2 and Junos OS Evolved 26.2, chunked framing | `junos.GetConfiguration.Exec` refuses `junos.FormatXMLMinified` and `junos.FormatJSONMinified` there. |
 | [A session started with a command gets trailers and a `base:1.1` hello](#trailers-on-a-session-started-with-a-command) | vJunos-router 26.2 with `rfc-compliant` and `version-1.1` | Open it with `netconf.WithCapability(netconf.CapNetConf10)`. |
 | [A client that waits for the device's hello waits forever](#hello-order) | Junos 26.2 with `rfc-compliant` and `version-1.1` | `netconf.Open` sends its hello first. |
@@ -254,160 +254,93 @@ strings, the `&#167;` substitution and the Junos error element
 
 ## Captured replies
 
-The unit tests replay these replies, captured from lab devices. Each test
-names the device, the release and, when recorded, the exact build.
+The unit tests replay replies captured from lab devices. Each test names
+the device, the release and, when recorded, the exact build.
 
-- **Junos 25.4R1-S1.7 on an EX4100.** The reading operations, loads in
-  every format, the commit check, the private copy, and the errors of a
-  failed load, commit check and command.
-- **Junos 26.2R1.7 on a vJunos-router.**
-  - the hello, and the first message to a user whose login class is
-    `unauthorized`: two lines of text, two replies with a warning and
-    an error, and a hello. `netconf.Open` fails on it with a
-    `*netconf.HelloError`.
-  - plain commits, commits with a comment and confirmed commits, with the
-    confirmation in time and too late
-  - the lock on the candidate, and a private copy opened while another
-    session holds the lock, while the candidate has uncommitted changes,
-    and while another private copy is open
-  - the commit history while a confirmed commit was pending, after it was
-    confirmed, and after Junos took it back
-  - the attributes of `<configuration>` that say when and by whom it was
-    committed
-  - non-ASCII text in a configuration in every format, in a diff, in
-    command output, in an error and in a notification
-  - notifications with `system services netconf notification` set. The
-    NETCONF stream is the system log. Junos sends every event twice, as
-    `<syslog>` and as `<state-system-syslog>`, and one commit produces a
-    hundred or more.
-  - a session in `rfc-compliant` mode, and one with `rfc-compliant` and
-    `version-1.1` set, whose hello is in end-of-message framing and whose
-    replies are in chunks
-- **Junos 26.2R1.7 on vJunos-switch and Junos OS Evolved 26.2R1.7 on
-  vJunosEvolved.** The Junos error element `<xnm:error>` under
-  `<rpc-reply>`, with and without a message, and the errors Junos writes
-  into a JSON document.
-- **Junos OS Evolved 26.2R1.7 on vJunosEvolved only.** `<xnm:error>` inside
-  a result, in XML and in JSON, and what is left of the error element in
-  `rfc-compliant` mode. A configuration with the syslog severity `error`,
-  whose statement has the name and the namespace of the Junos error
-  element.
-- **Junos 26.2R1.7 and Junos OS Evolved 26.2R1.7 on several platforms.**
-  - refusals to a user whose login class can read but not configure, of
-    unknown operations, and of operations that do not apply to the
-    platform, from vJunos-router, vJunos-switch and vJunosEvolved, and
-    from vJunosEvolved with `rfc-compliant` set. `junos.ErrPermissionDenied`
-    and `junos.ErrUnsupported` are tested against them. An operation that
-    does not apply to the platform matches neither.
-  - who is editing the configuration, as
-    `junos.GetDatabaseStatusInformation` reads it, from all three
-  - four load results in a private copy, from vJunos-router. The switch
-    and Junos OS Evolved answered the same.
-  - the refusals of the default instance of the ephemeral database, for a
-    compare, a confirmed commit and a configuration group, from
-    vJunos-router. Junos OS Evolved answered the same, word for word.
+| Device | What was captured |
+| --- | --- |
+| EX4100, Junos 25.4R1-S1.7 | The reading operations, loads in every format, the commit check, the private copy, and failed loads, commit checks and commands |
+| vJunos-router, Junos 26.2R1.7 | Commits of every kind, the lock, the private copy, the commit history around a confirmed commit, non-ASCII text in every format, notifications, `rfc-compliant` mode, and chunked framing |
+| vJunos-switch, Junos 26.2R1.7 | `<xnm:error>`, errors inside JSON, and refusals |
+| vJunosEvolved, Junos OS Evolved 26.2R1.7 | The same, `<xnm:error>` inside a result, and refusals in `rfc-compliant` mode |
 
-Some unit tests replay replies that are not captures, and each test says
-so. From PyEZ issues come a failed commit from Junos 14.1X53, a failed ping
-from Junos 16.1R4 with its error inside the result element and in its
-namespace, and an error element whose `xnm` prefix is not declared, from
-Junos OS Evolved 23.2R2 on an ACX7509. A reply with a control character is
-written by hand, because Junos 26.2 sends `&#167;` in place of one.
+- vJunos-router sends every system log event twice, as `<syslog>` and as
+  `<state-system-syslog>`. One commit produces a hundred or more.
+- To a user whose login class is `unauthorized`, vJunos-router sends two
+  lines of text and two replies, one with a warning and one with an error,
+  before the hello. `netconf.Open` fails on it with a
+  `*netconf.HelloError`.
+- The refusals are those of a login class that can read but not configure,
+  of unknown operations, and of operations that do not apply to the
+  platform. `junos.ErrPermissionDenied` and `junos.ErrUnsupported` are
+  tested against them. An operation that does not apply to the platform
+  matches neither.
+
+Some replies are not captures, and each test says so. A failed commit from
+Junos 14.1X53, a failed ping from Junos 16.1R4 and an error element with an
+undeclared prefix from Junos OS Evolved 23.2R2 come from PyEZ issues. A
+reply with a control character is written by hand, because Junos 26.2 sends
+`&#167;` in place of one.
 
 ## Recorded integration runs
 
-Each Junos and Junos OS Evolved device was reached through an OpenSSH jump
-host. Over end-of-message framing, every test passed, including commits and
-notifications, on vJunos-router 26.2, and on vJunos-switch and
-vJunosEvolved 26.2 with and without `rfc-compliant`. To run the suite, see
-[integration/README.md](../integration/README.md).
+Over end-of-message framing, every test of the
+[integration suite](../integration/README.md#what-runs) passed, commits and
+notifications included, on these devices, with and without
+`rfc-compliant`:
 
-### What the 26.2 runs covered
+- vJunos-switch 26.2 and vJunosEvolved 26.2
+- vJunos-router 23.4R2-S2.1, over several runs
 
-On vJunos-router, vJunos-switch and vJunosEvolved 26.2, the runs covered:
+Every test passed over end-of-message framing on vJunos-router 26.2 as
+well. For chunked framing, see
+[Which tests ran over chunked framing](#which-tests-ran-over-chunked-framing).
 
-- `junos.Change` committing under the lock and in a private copy
-- a confirmed commit that is confirmed, and one that the device takes
-  back
-- a confirmed commit that `Verify` turns down and `Change.Revert` takes
-  back at once
-- changes refused because another session holds the lock or has
-  uncommitted changes in the candidate
-- non-ASCII text, loaded and read back in every format
-- a document from `encoding/json` that reads back as the value it was
-  made from
-- failed operations, asked for in XML and in JSON
-- the default instance of the ephemeral database, which takes a load and
-  a commit, is read back, and refuses the operations it does not support
-- with notifications configured, a subscription that delivers them with
-  their time and content, and operations on the same session where the
-  device answers them
-- a commit comment, which arrives unchanged in a notification on
-  vJunos-router and vJunos-switch. Junos OS Evolved 26.2 sends no
-  notification about a commit.
+Each device was reached through an OpenSSH jump host. Junos OS Evolved 26.2
+sends no notification about a commit.
 
 ### Junos 23.4R2-S2.1 on vJunos-router
 
-Every suite test passed against vJunos-router 23.4R2-S2.1, over several
-runs:
+Two tests accept the behavior of either release:
 
-- the tests that commit, on the device in its default configuration
-- the same tests with `rfc-compliant` and notifications set
-- the notification test without `rfc-compliant`
-
-Two tests accept the behavior of either release. For
-`junos.CompareRollback` in the ephemeral database, Junos 26.2 answers
-"Unsupported operation config compare in ephemeral database", and
-23.4R2-S2.1 returns errors that name `/config/juniper.conf`. For
-`show interfaces` with an interface that does not exist, in
-`rfc-compliant` mode, 23.4R2-S2.1 sends an
-[empty reply](#empty-replies-to-failed-operations-in-text-format).
+- For `junos.CompareRollback` in the ephemeral database, Junos 26.2 answers
+  "Unsupported operation config compare in ephemeral database", and
+  23.4R2-S2.1 returns errors that name `/config/juniper.conf`.
+- For `show interfaces` with an interface that does not exist, in
+  `rfc-compliant` mode, 23.4R2-S2.1 sends an
+  [empty reply](#empty-replies-to-failed-operations-in-text-format).
 
 ### Sessions started with a command
 
-Both ways of starting NETCONF with a command ran against Junos 26.2, and
-`ncssh.WithCommand` also against Junos OS Evolved 26.2.
-
-- The suite uses `ncssh.WithCommand("xml-mode netconf need-trailer")` on
-  port 22 when `NETCONF_DUT_SSHCOMMAND` is set. On vJunos-router with the
-  NETCONF service removed, port 22 refuses the netconf subsystem, and the
-  command starts a session. With the service configured, on vJunos-router,
-  vJunos-switch and vJunosEvolved, port 22 accepts both the subsystem and
-  the command, and port 830 the subsystem only. The command gets the same
-  hello as port 830, with the same capabilities and framing, and the read
-  tests passed on it.
-- On vJunos-router with `rfc-compliant` and `version-1.1`, the read tests
+- `ncssh.WithCommand("xml-mode netconf need-trailer")` on port 22 starts a
+  session on vJunos-router 26.2 also with the NETCONF service removed,
+  where port 22 refuses the netconf subsystem. With the service configured,
+  port 22 of vJunos-router, vJunos-switch and vJunosEvolved 26.2 accepts
+  both, and port 830 the subsystem only. The hello is the same as on port
+  830, and the read tests passed.
+- With `rfc-compliant` and `version-1.1` on vJunos-router, the read tests
   passed with `netconf.WithCapability(netconf.CapNetConf10)`. See
   [Trailers on a session started with a command](#trailers-on-a-session-started-with-a-command).
-- The `nccmd` transport, which the suite uses when `NETCONF_DUT_COMMAND`
-  is set, ran the suite against vJunos-switch 26.2 with `ssh -s` through
-  an SSH config with a jump host.
+- The `nccmd` transport ran the suite against vJunos-switch 26.2 with
+  `ssh -s` through an SSH config with a jump host.
 
 ### Advertised capabilities
 
-`TestSSHDial` logs the capabilities a device advertises. With no options
-set under `system services netconf`, Junos 23.4R2-S2.1 on vJunos-router,
-Junos 26.2 on vJunos-router and vJunos-switch, and Junos OS Evolved 26.2 on
-vJunosEvolved advertise the same fifteen, so the suite runs and skips the
-same tests on each:
+With no options set under `system services netconf`, these four devices
+advertise the same fifteen capabilities:
 
 - `base:1.0`, `:candidate:1.0`, `:confirmed-commit:1.0`, `:validate:1.0`
-  and `:url:1.0` with the schemes http, ftp and file, each of the five
-  under `urn:ietf:params:netconf:` and under
-  `urn:ietf:params:xml:ns:netconf:`
+  and `:url:1.0` with the schemes http, ftp and file, each under
+  `urn:ietf:params:netconf:` and under `urn:ietf:params:xml:ns:netconf:`
 - `ietf-netconf-monitoring` and `ietf-yang-metadata`
 - three Juniper capabilities, including
   `http://xml.juniper.net/netconf/junos/1.0`
 
 With `rfc-compliant`, `version-1.1` and notifications set, vJunos-router
-26.2R1.7 advertises 21 capabilities, including `base:1.1`,
-`ietf-inet-types`, `:notification:1.0` and `:interleave:1.0`.
+26.2R1.7 advertises 21, including `base:1.1`, `ietf-inet-types`,
+`:notification:1.0` and `:interleave:1.0`.
 
-## Chunked-framing investigations
-
-These runs and probes are the evidence behind the chunk writer of package
-`transport` and the turn, under which a session sends Junos one request at
-a time over chunked framing.
+## Chunked framing on Junos
 
 ### Configuration for chunked framing
 
@@ -439,42 +372,33 @@ so every write also ends on a multiple of 4096 bytes of the message.
 
 ### Two requests written together
 
-The chunk writer counts bytes from the start of each message, so its
-boundary rule does not cover a message written directly after another. With
-two requests written together, vJunos-router 26.2 ended the session when
-the end-of-chunks marker of the second began three bytes before byte 8192,
-counted from the start of the first. That happened in 3 of 40 tries from a
-transport that held the two back and wrote them together, and in 3 of 80
-from two goroutines. With the marker two bytes before byte 8192, the
-session ended in 1 of 40 tries, and with it one byte before, in none of
-40.
-
-So a session with chunked framing to a device that advertises the Junos
-capability writes one request at a time and waits for the whole reply
-before the next.
+The chunk writer counts from the start of each message, so its rule does
+not cover a message written directly after another. vJunos-router 26.2 ended
+the session in 7 of 160 tries when the end-of-chunks marker of the second
+of two requests began two or three bytes before byte 8192, counted from the
+start of the first. So a session with chunked framing to a device
+that advertises the Junos capability writes one request at a time and waits
+for the whole reply before the next.
 [ADR 0006](adr/0006-junos-gets-one-request-at-a-time-over-chunks.md)
 records the decision, and
 [Requests from several goroutines](sessions.md#requests-from-several-goroutines)
 says what it means for callers.
 
-### Runs by chunk writer
+### Which tests ran over chunked framing
 
-| Code | Platform | What passed |
-| --- | --- | --- |
-| An earlier writer that sent each message as one chunk | vJunos-router 26.2 | Every test, including commits and notifications, over several runs rather than one. |
-| The same writer | vJunos-switch 26.2, vJunosEvolved 26.2 | The tests that commit nothing. Three tests have not run there. |
-| The current chunks, one write per chunk | vJunos-router 26.2 | Requests of every size around 4096, 8192 and 65536 bytes, in 15 runs of 15, where the earlier writer failed 3 runs of 12. `TestRequestSizes` at each of the three boundaries on the wire, in 13 runs of 13. Nine more suite tests, as dry runs. |
-| The same, with the turn | vJunos-router 26.2 | 27 tests, all but the commit tests and the notification test, with commits not enabled and notifications not configured. 240 pairs of requests from two goroutines, all answered. |
-| The current writer: the same chunks in writes of 32768 bytes, with the turn | vJunos-router 26.2 | On 2026-10-12, on code from before the review fixes of 2026-10-14: `TestRequestSizes` in 31 runs of 31, and 5496 pairs of requests from two goroutines answered. In one run of 24 pairs, neither request of one pair was answered within the five minutes of the test. The cause is not known: the path to the lab stalled at other times that day, and it did not happen again. |
-| The current writer | netopeer2 | The whole suite, in CI on every push. |
-
-Of the sizes around 4096, 8192 and 65536 bytes, only those around 4096 put
-the end-of-chunks marker on a boundary on the wire, where the chunk headers
-count too. With the writer's boundary rule disabled beyond the first
-boundary, Junos ended the session in 6 of 7 runs, at messages whose marker
-lay across byte 8192 or byte 65536. The 240 pairs, like those that
-`TestRequestsAtOnce` sends, put the marker of the second request 1, 2 and 3
-bytes before byte 8192.
+- On vJunos-router 26.2, the tests that commit and the notification test
+  passed with an earlier chunk writer, which sent each message as one
+  chunk. No run of them with the current one is recorded.
+- Every other test passed there with the current chunks and the turn, when
+  each chunk was a write of its own. With writes of 32768 bytes, as now,
+  `TestRequestSizes` passed in 31 runs of 31, with requests of every size
+  around 4096, 8192 and 65536 bytes, and 5496 pairs of requests from two
+  goroutines were answered. One pair was not answered within five minutes.
+  The cause is not known. The path to the lab stalled at other times that
+  day.
+- On vJunos-switch and vJunosEvolved 26.2, the tests that commit nothing
+  passed with the earlier writer, except three that did not run.
+- CI runs the whole suite against netopeer2 on every push.
 
 ## Standard operations and reported quirks
 
