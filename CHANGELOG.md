@@ -16,6 +16,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   history once more for it, after the compare and before `Review`, so the
   login class has to permit that. The text of `ErrCommitPending` names the
   commit next to the commit check.
+- `Change.Revert` takes the change back also when the context of `Apply` has
+  ended, as it has when `Verify` ran out of time. The change stayed in effect
+  until Junos went back by itself. `Apply` can so return later than its context
+  ends, and not after the time to confirm.
 
 ### Fixed
 

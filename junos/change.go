@@ -103,7 +103,13 @@ type Change struct {
 	// The commit that takes the change back confirms it, so it keeps to the
 	// time to confirm as the confirmation does: nothing is sent once the
 	// time is up, as after a Verify that took all of it.  Junos may be going
-	// back by itself then, and rollback 1 be the change.
+	// back by itself then, and rollback 1 be the change.  The end of the
+	// context of Apply does not stop it: a Verify that fails for that reason
+	// has its change taken back too, and Apply returns when that is done or
+	// the time to confirm is up.
+	//
+	// The comment of that commit is "taken back: " and Comment, cut to what
+	// Junos takes, so FindCommit finds the token of a change on it.
 	//
 	// When the change was taken back the result says so, Reverted, and the
 	// error is that of Verify.  When it was not, the error says why next to
@@ -229,9 +235,9 @@ var lockRetry = time.Second
 // committing after that.  A private copy does not, so a confirmed commit that
 // somebody makes between that look and the commit is confirmed all the same.
 //
-// The context covers everything else, Review and Verify included.  A commit
-// that it interrupts may still be carried out by Junos; the error is
-// ErrCommitUnknown then.
+// The context covers everything else, Review and Verify included, but not
+// taking a change back, see Change.Revert.  A commit that it interrupts may
+// still be carried out by Junos; the error is ErrCommitUnknown then.
 //
 // Junos reserves the candidate for the session, not for the call: two
 // changes on one session at the same time would be one to Junos.  Apply them
@@ -558,7 +564,8 @@ func (c Change) revert(ctx context.Context, session *netconf.Session, sent time.
 	if !time.Now().Before(deadline) {
 		return false, false, errors.New("junos: the time to confirm is up")
 	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	// The end of the caller's context may be why Verify failed.
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 
 	// Rollback 1 is the configuration from before the change only while the

@@ -950,6 +950,29 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			diff:      wantDiff,
 		},
 		{
+			// A change whose caller has gone is the one to take back: nobody
+			// is there to look at it.
+			name: "the context ends during verify, taken back",
+			change: func(c *junos.Change, cancel context.CancelFunc) {
+				c.Confirm = 5 * time.Minute
+				c.Verify = func(ctx context.Context) error {
+					cancel()
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				c.Revert = true
+			},
+			script: func(context.CancelFunc) map[string]answer {
+				return pending(nil)
+			},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit, stepUnlock},
+			says:      "junos: verify: ",
+			is:        []error{context.Canceled},
+			isNot:     []error{junos.ErrNotConfirmed, junos.ErrCommitUnknown},
+			reverted:  true,
+			diff:      wantDiff,
+		},
+		{
 			// Once Junos went back by itself, rollback 1 is the change: it is
 			// not loaded, and the device alone knows what is in effect.
 			name:      "verify says no, and the change no longer waits",
@@ -998,14 +1021,14 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			diff:      wantDiff,
 		},
 		{
-			name:   "verify says no, and the commit of the configuration from before is never answered",
+			name:   "verify says no, and the session ends under the commit of the configuration from before",
 			change: reverting,
-			script: func(cancel context.CancelFunc) map[string]answer {
-				return pending(map[string]answer{stepBackCommit: {silent: true, then: cancel}})
+			script: func(context.CancelFunc) map[string]answer {
+				return pending(map[string]answer{stepBackCommit: {dies: true}})
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit},
 			says:      "not taken back",
-			is:        []error{junos.ErrCommitUnknown, errVerify, context.Canceled},
+			is:        []error{junos.ErrCommitUnknown, errVerify, netconf.ErrClosed},
 			isNot:     []error{junos.ErrNotConfirmed},
 			diff:      wantDiff,
 		},
