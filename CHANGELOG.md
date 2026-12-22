@@ -66,6 +66,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/junos.md` and `FindCommit` say that the newest commit with the token of
   a change can be the one that took it back. The recipe took such a change for
   one in effect.
+- A `transport.Framer` whose message could not be read to its end, over a bad
+  chunk size for one, fails every later `MsgReader` with that error. The next
+  reader could begin in the middle of the stream and take what it found there
+  for a message. A session ends at the first error and never read on.
+- `Framer.DebugCapture` goes on without a writer that fails. A full disk
+  under the capture ended the session.
 
 ## v0.1.3 - 2026-11-09
 
