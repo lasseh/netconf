@@ -17,6 +17,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   login class has to permit that. The text of `ErrCommitPending` names the
   commit next to the commit check.
 
+### Fixed
+
+- A write on a `transport/ssh` transport that is being closed fails. A reader
+  that the close had woken could still write for a moment, into nothing.
+
 ## v0.1.3 - 2026-11-09
 
 ### Added

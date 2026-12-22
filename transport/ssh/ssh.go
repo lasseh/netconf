@@ -462,9 +462,11 @@ func newTransport(client *ssh.Client, conn io.Closer, command string, refused *a
 		_ = sess.Close()
 	}()
 
+	// The writing side first: closing the other wakes the reader, which must
+	// not find that it can still write.
 	t.release = func() {
-		_ = inR.Close()
 		_ = outW.Close()
+		_ = inR.Close()
 	}
 	t.framer = transport.NewFramer(inR, outW)
 	return t, nil
