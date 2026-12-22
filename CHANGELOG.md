@@ -20,6 +20,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ended, as it has when `Verify` ran out of time. The change stayed in effect
   until Junos went back by itself. `Apply` can so return later than its context
   ends, and not after the time to confirm.
+- A dry run of a `Change` with `Synchronize` has Junos check on both routing
+  engines. It checked on one. Not verified on a device with two.
 
 ### Fixed
 

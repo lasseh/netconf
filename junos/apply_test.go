@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1297,6 +1298,19 @@ func TestChangeApply_Revert(t *testing.T) {
 			be.AllEqual(t, tc.want, ops[5:len(ops)-1])
 		})
 	}
+}
+
+// A dry run has Junos check on both routing engines what a commit would go
+// to both of.
+func TestChangeApply_DryRunSynchronize(t *testing.T) {
+	dev := newChangeDevice(t, nil)
+	change := ntp()
+	change.DryRun, change.Synchronize = true, true
+
+	_, err := change.Apply(context.Background(), dev.sess)
+	be.NilErr(t, err)
+	_, ops := dev.received()
+	be.True(t, slices.Contains(ops, `<commit-configuration><check></check><synchronize></synchronize></commit-configuration>`))
 }
 
 // What cannot work is refused before the device hears of the change.

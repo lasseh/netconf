@@ -222,7 +222,7 @@ patch, see
 | `Verify` | Your function, run while the confirmed commit is in effect. An error or the end of its context leaves the commit unconfirmed |
 | `Revert` | When `Verify` fails, take the change back at once: commit the configuration from before it under the same lock, instead of waiting for Junos to go back. The end of the context does not stop it, and nothing is sent once the time to confirm is up. `ChangeResult.Reverted` says that it did. Needs `Verify` |
 | `Comment` | Recorded with the commit. Junos 26.2 refuses a comment over 512 bytes in UTF-8 |
-| `Synchronize` | Commit on both routing engines. [Not verified](junos-verified.md#not-verified-on-a-device) on a device with two routing engines |
+| `Synchronize` | Commit on both routing engines, and check on both in a dry run. [Not verified](junos-verified.md#not-verified-on-a-device) on a device with two routing engines |
 | `Full` | Have every process read the whole configuration again, like `commit full` |
 
 `Apply` refuses a `Change` before it sends anything when `Config` is

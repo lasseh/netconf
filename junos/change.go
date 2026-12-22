@@ -63,7 +63,8 @@ type Change struct {
 	// Comment is recorded with the commit.
 	Comment string
 
-	// Synchronize commits on both routing engines.
+	// Synchronize commits on both routing engines, and has a dry run check
+	// on both.
 	Synchronize bool
 
 	// Full has every process read the whole configuration again, see
@@ -298,7 +299,7 @@ func (c Change) Apply(ctx context.Context, session *netconf.Session) (result Cha
 	}
 
 	if c.DryRun {
-		reply, err := CommitConfiguration{Check: true}.Exec(ctx, session)
+		reply, err := CommitConfiguration{Check: true, Synchronize: c.Synchronize}.Exec(ctx, session)
 		note(reply)
 		if err != nil {
 			return result, step("commit check", err)
