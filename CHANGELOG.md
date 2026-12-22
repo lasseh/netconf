@@ -34,6 +34,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   request, so a file that has them can be sent as it is.
 - `rpc.EditConfig` takes a `*Config`, a `*URL` and a `netconf.RawXML` for what
   they hold. It sent them wrapped in an element named after the Go type.
+- An operation whose context ends before its request is written is not sent. A
+  commit could go out after its caller had been told that the context was over.
+- An operation that waits for its turn behind an answer that ends the session,
+  such as one with `ErrMessageShape`, fails with `ErrClosed` and is not sent.
+- An operation whose answer arrived just before the session ended returns that
+  answer. It could fail with `ErrClosed`.
 
 ## v0.1.3 - 2026-11-09
 

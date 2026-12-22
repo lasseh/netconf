@@ -527,6 +527,13 @@ func (s *Session) send(ctx context.Context, req *pendingReply, payload []byte) e
 		s.endTurn()
 		return ctx.Err()
 	}
+	// The turn, the slot and the end of the context may all have been there,
+	// and the draw among them must not send for a caller that has gone.
+	if err := ctx.Err(); err != nil {
+		<-s.sendSem
+		s.endTurn()
+		return err
+	}
 
 	// From here on the server may answer, even if we stop waiting.  The turn
 	// stays taken until it has, whoever waits for the answer.
@@ -562,7 +569,8 @@ func (s *Session) send(ctx context.Context, req *pendingReply, payload []byte) e
 	case err := <-result:
 		return err
 	case <-s.done:
-		return s.closedErr()
+		// The answer may have come before the end: do looks for it.
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}

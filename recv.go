@@ -77,8 +77,9 @@ func (s *Session) recvMsg() (delivered bool, err error) {
 		if closeErr := r.Close(); closeErr != nil && err == nil {
 			delivered, err = false, fmt.Errorf("failed to drain message: %w", closeErr)
 		}
-		// all of the answer has arrived: the next operation may go, see send
-		if answer && s.replies.turnOver() {
+		// All of the answer has arrived: the next operation may go, see send.
+		// After an error the session is over, and nothing goes any more.
+		if answer && err == nil && s.replies.turnOver() {
 			s.endTurn()
 		}
 	}()
