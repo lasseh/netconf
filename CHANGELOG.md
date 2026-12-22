@@ -25,6 +25,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `transporttest.Run` also has a transport write while a reader is open, skip
   the rest of a message in chunked framing, and block a write to a silent peer
   before it closes the transport under it.
+- `golang.org/x/crypto` is v0.62.0. It has no DSA any more, refuses a
+  certificate that names no principal, and offers its key exchanges in
+  another order. An old device that has only a DSA host key cannot be
+  reached.
+- The callback of `ncssh.WithHostKeyCallback` runs at a rekey only when the
+  device presents another key than the accepted one. That is how
+  `x/crypto/ssh` calls it since v0.60. It ran at every rekey.
 
 ### Fixed
 

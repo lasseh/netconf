@@ -283,10 +283,12 @@ func WithHostKey(keys ...ssh.PublicKey) DialOption {
 // nil to accept it.  An error of fn fails the dial before the login, and the
 // dial's error wraps it, so errors.As finds it again.
 //
-// fn is called again at every later key exchange of the session: a rekey
-// that x/crypto/ssh starts, after 64 GiB of traffic with an AES cipher and
-// 1 GiB with any other unless RekeyThreshold says otherwise, or one that the
-// device asks for at any time.  An error there ends the session: what
+// fn is called again when the device presents another key than the one fn
+// accepted, at a later key exchange of the session: a rekey that x/crypto/ssh
+// starts, after 64 GiB of traffic with an AES cipher and 1 GiB with any other
+// unless RekeyThreshold says otherwise, or one that the device asks for at any
+// time.  With the same key fn is not asked, so a key that is taken off the
+// record holds until the session ends.  An error there ends the session: what
 // reading from and writing to the transport fail with then wraps it, and so
 // does the error the session ends with.  So fn must not depend on the
 // context of the dial, which may be over by then.

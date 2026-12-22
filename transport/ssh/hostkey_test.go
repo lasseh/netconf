@@ -249,10 +249,11 @@ func TestDialHost_HostKey(t *testing.T) {
 		be.NilErr(t, err)
 
 		cert := &ssh.Certificate{
-			Key:         rsaSigner.PublicKey(),
-			CertType:    ssh.HostCert,
-			KeyId:       "netconf-test",
-			ValidBefore: ssh.CertTimeInfinity,
+			Key:             rsaSigner.PublicKey(),
+			CertType:        ssh.HostCert,
+			KeyId:           "netconf-test",
+			ValidPrincipals: []string{"127.0.0.1"},
+			ValidBefore:     ssh.CertTimeInfinity,
 		}
 		be.NilErr(t, cert.SignCert(rand.Reader, newSigner(t)))
 		hostKey, err := ssh.NewCertSigner(cert, sha2)

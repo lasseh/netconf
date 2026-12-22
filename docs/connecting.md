@@ -113,11 +113,12 @@ tr, err := ncssh.DialHost(ctx, "switch1.example.net",
 
 The callback is the only check of the device. No `known_hosts` file is
 read for it, and an error it returns fails the dial before the login,
-wrapped so that `errors.As` finds it. It runs again at every later key
-exchange of the session: a rekey that `x/crypto/ssh` starts after 64 GiB
-of traffic with an AES cipher and 1 GiB with any other, or one that the
-device asks for at any time. An error there ends the session, with an
-error in `Session.Err` that wraps it. So the callback must not depend on
+wrapped so that `errors.As` finds it. It runs again when the device
+presents another key at a later key exchange of the session: a rekey that
+`x/crypto/ssh` starts after 64 GiB of traffic with an AES cipher and 1 GiB
+with any other, or one that the device asks for at any time. A rekey with
+the accepted key does not ask it again. An error there ends the session,
+with an error in `Session.Err` that wraps it. So the callback must not depend on
 the context of the dial, which may be over by then. Given with
 `WithHostKey` or `WithInsecureIgnoreHostKey`, or given nil, it fails the
 dial before it connects. `WithKnownHosts` next to it is for the jump
