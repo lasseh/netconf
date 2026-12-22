@@ -31,8 +31,8 @@ services:
       -s $$NETCONF_DUT_SSHPASS
       -p $$NETCONF_DUT_SSHPORT
       $$NETCONF_DUT_SSHUSER@$$NETCONF_DUT_SSHHOST &&
-      ./integration.test -test.v &&
-      NETCONF_DUT_COMMAND=\"$$SSH_COMMAND\" ./integration.test -test.v"
+      ./integration.test -test.v -test.timeout 10m &&
+      NETCONF_DUT_COMMAND=\"$$SSH_COMMAND\" ./integration.test -test.v -test.timeout 10m"
   netopeer2:
     build:
       context: ../docker
