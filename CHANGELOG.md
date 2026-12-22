@@ -40,6 +40,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   such as one with `ErrMessageShape`, fails with `ErrClosed` and is not sent.
 - An operation whose answer arrived just before the session ended returns that
   answer. It could fail with `ErrClosed`.
+- `RPCReply.Attributes` has the attributes of a reply. It was always empty.
+- Appending to `Element.Raw` or `Element.Inner` no longer writes over the reply
+  behind it.
 
 ## v0.1.3 - 2026-11-09
 

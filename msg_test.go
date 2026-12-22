@@ -3,6 +3,7 @@ package netconf
 import (
 	"encoding/xml"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/carlmjohnson/be"
@@ -236,4 +237,12 @@ func TestUnmarshalRPCReply(t *testing.T) {
 	bad, ok := rpcErr.Detail("bad-element")
 	be.True(t, ok)
 	be.Equal(t, "non-exist", bad)
+}
+
+// The attributes that RPCReply has no field for are in Attributes.
+func TestUnmarshalRPCReply_Attributes(t *testing.T) {
+	var got RPCReply
+	be.NilErr(t, xml.Unmarshal([]byte(`<rpc-reply xmlns="`+NetconfNamespace+`" message-id="7" user-id="fred"><ok/></rpc-reply>`), &got))
+	be.Equal(t, "7", got.MessageID)
+	be.True(t, slices.Contains(got.Attributes, xml.Attr{Name: xml.Name{Local: "user-id"}, Value: "fred"}))
 }

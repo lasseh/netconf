@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -335,8 +336,9 @@ func readElement(raw []byte, d *xml.Decoder, begin int64) (Element, error) {
 			depth--
 			if depth == 0 {
 				return Element{
-					Raw:   raw[begin:d.InputOffset()],
-					Inner: raw[innerBegin:innerEnd],
+					// an append to one must not write over what is behind it
+					Raw:   slices.Clip(raw[begin:d.InputOffset()]),
+					Inner: slices.Clip(raw[innerBegin:innerEnd]),
 					Text:  text.String(),
 				}, nil
 			}
