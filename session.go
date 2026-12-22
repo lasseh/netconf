@@ -833,7 +833,8 @@ func (s *Session) Exec(ctx context.Context, op, reply any) error {
 // did not acknowledge it before the context fired, or the transport did not
 // close, which Close gives a moment behind the context.  Close is safe to call
 // more than once and on a session that has already ended; only the first
-// call can return an error.
+// call can return an error.  A call while another is under way waits for that
+// one, for as long as the context of the other allows.
 //
 // Operations started after Close has been called fail with ErrClosed.
 func (s *Session) Close(ctx context.Context) error {

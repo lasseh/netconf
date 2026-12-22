@@ -276,10 +276,7 @@ func (b *boundedReader) Close() error {
 		return b.r.Close()
 	}
 
-	if b.exceeded {
-		_ = b.closeTransport()
-		_ = b.r.Close()
-		return ErrMessageTooLarge
-	}
-	return b.r.Close()
+	_ = b.closeTransport()
+	_ = b.r.Close()
+	return ErrMessageTooLarge
 }
