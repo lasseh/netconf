@@ -276,6 +276,7 @@ func dial(ctx context.Context, network string, hops []hop, connect dialFunc, com
 	// stop() returning false means the context already fired and the AfterFunc
 	// closed (or is closing) the connection, so the transport is dead.
 	if !stop() {
+		_ = t.Close() // its goroutines wait for that
 		_ = first.Close()
 		return nil, interrupted(ctx.Err())
 	}

@@ -888,7 +888,16 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 				return nil, err
 			}
 			// an agent that fails must not take the key files with it
-			all := append(slices.Clone(signers), fromAgent...)
+			all := slices.Clone(signers)
+			// A key that is in both is offered once: a device counts what it
+			// is offered, and hangs up after a few.
+			for _, key := range fromAgent {
+				if !slices.ContainsFunc(signers, func(s ssh.Signer) bool {
+					return bytes.Equal(s.PublicKey().Marshal(), key.PublicKey().Marshal())
+				}) {
+					all = append(all, key)
+				}
+			}
 			cfg.offered.keys.Store(int32(len(all))) //nolint:gosec // a handful of keys
 			return all, nil
 		}))

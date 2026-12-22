@@ -43,6 +43,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `RPCReply.Attributes` has the attributes of a reply. It was always empty.
 - Appending to `Element.Raw` or `Element.Inner` no longer writes over the reply
   behind it.
+- `ncssh.DialHost` offers a key that is both in a key file and in the agent
+  once. A device that hangs up after a few keys could do so before the right
+  one.
+- A dial whose context ends as it succeeds leaves no goroutines behind.
 
 ## v0.1.3 - 2026-11-09
 
