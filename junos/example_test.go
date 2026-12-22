@@ -242,6 +242,8 @@ func ExampleGetCommitInformation() {
 // a token in its comment, and the commit history says what became of it.
 func ExampleFindCommit() {
 	var session, other *netconf.Session // from netconf.Open; other is a new one
+	// the checks of your own that say whether the change does what it should
+	var healthy func(ctx context.Context, session *netconf.Session) error
 	ctx := context.Background()
 
 	token := "change-7f3a" // an id of your own
@@ -266,8 +268,13 @@ func ExampleFindCommit() {
 	case !found:
 		fmt.Println("nothing is known: the commit may still be running, ask again")
 	case commit.Pending:
-		// In effect, and Junos takes it back unless it is confirmed.  Any
-		// session confirms it, with a commit check.
+		// In effect, and Junos takes it back unless it is confirmed.  Nobody
+		// has looked yet whether the device is well with it.
+		if err := healthy(ctx, other); err != nil {
+			log.Print(err) // left unconfirmed, and Junos goes back
+			return
+		}
+		// any session confirms it, with a commit check
 		if _, err := (junos.CommitConfiguration{Check: true}).Exec(ctx, other); err != nil {
 			log.Print(err)
 		}

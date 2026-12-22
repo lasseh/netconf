@@ -117,6 +117,8 @@ Read [Change safety](junos.md#change-safety) before you use
   [What `Apply` does on the way out](junos.md#what-apply-does-on-the-way-out).
 - After `junos.ErrNotConfirmed`, the change stays in effect until Junos
   goes back. Check the device first.
+- With `Revert`, a failed `Verify` has the change taken back at once.
+  `result.Reverted` says so, next to the error of `Verify`.
 - Never apply a change again after `junos.ErrCommitUnknown`. Put a unique
   token in every commit comment and look for it with `junos.FindCommit`.
   See [After `ErrCommitUnknown`](junos.md#after-errcommitunknown).

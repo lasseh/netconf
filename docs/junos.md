@@ -196,6 +196,8 @@ case errors.Is(err, junos.ErrNotConfirmed):
 	return fmt.Errorf("in effect until Junos goes back, check that it does: %w", err)
 case errors.Is(err, junos.ErrCommitUnknown):
 	return fmt.Errorf("commit outcome unknown, ask the device and do not apply again: %w", err)
+case result.Reverted: // with Revert set
+	return fmt.Errorf("was in effect, and taken back: %w", err)
 case err != nil && result.Committed:
 	return fmt.Errorf("committed, but the candidate was not released: %w", err)
 case err != nil:
@@ -338,6 +340,8 @@ switch {
 case !found:
 	// nothing is known: the commit may still be running, or may have
 	// dropped out of the history; ask again
+case strings.HasPrefix(commit.Comment, "taken back: "):
+	// the commit of Revert: the change was in effect and no longer is
 case commit.Pending:
 	// in effect, and Junos goes back unless it is confirmed in time
 	if err := healthy(rctx); err != nil {

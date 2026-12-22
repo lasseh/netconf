@@ -164,6 +164,10 @@ func (op GetCommitInformation) exec(ctx context.Context, session *netconf.Sessio
 //   - Not found: nothing is known.  The commit may still be running, Junos
 //     keeps 50 entries, and a commit to the ephemeral database leaves none.
 //
+// The commit with which Change.Revert takes a change back has the comment of
+// the change behind "taken back: ", and it is the newer one.  So a Comment
+// that begins with that says that the change was in effect and no longer is.
+//
 // There is no answer "not committed".  An empty token finds nothing.
 //
 // The token is found where it stands by itself in a comment: with no

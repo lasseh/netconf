@@ -63,6 +63,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Change.Apply` with a context that is over sends nothing. It sent an unlock,
   or closed the private copy, which gave back what the caller held on the
   session.
+- `docs/junos.md` and `FindCommit` say that the newest commit with the token of
+  a change can be the one that took it back. The recipe took such a change for
+  one in effect.
 
 ## v0.1.3 - 2026-11-09
 
