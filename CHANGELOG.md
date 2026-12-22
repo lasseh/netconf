@@ -47,6 +47,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   once. A device that hangs up after a few keys could do so before the right
   one.
 - A dial whose context ends as it succeeds leaves no goroutines behind.
+- With a `@cert-authority` in the known hosts, `ncssh.DialHost` asks the device
+  for a certificate of any type, and not only of the type of the authority's
+  key. With a plain key on file it asks for no certificate, so a device that
+  has both presents the key it is known by. Both failed the dial.
 
 ## v0.1.3 - 2026-11-09
 

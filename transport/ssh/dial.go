@@ -667,7 +667,7 @@ func (cfg *dialConfig) hostKeyCheck(clientConfig *ssh.ClientConfig, addr string)
 		for _, key := range given {
 			types = append(types, key.Type())
 		}
-		clientConfig.HostKeyAlgorithms = hostKeyAlgorithms(types, false)
+		clientConfig.HostKeyAlgorithms = hostKeyAlgorithms(types)
 		return nil
 	}
 	if cfg.insecure {
@@ -769,26 +769,55 @@ func (probeKey) Marshal() []byte                     { return []byte("netconf-pr
 func (probeKey) Verify([]byte, *ssh.Signature) error { return errors.New("probe key") }
 
 // knownHostKeyAlgorithms returns the host key algorithms matching the keys
-// on file for addr, or nil when there are none.  Certificate variants are
-// included because an entry may be a certificate authority.
+// on file for addr, or nil, the default, when there are none.  A certificate
+// is asked for only when an authority is on file, and then of any type: the key
+// of an authority says nothing about the keys it signs.
 func knownHostKeyAlgorithms(callback ssh.HostKeyCallback, addr string) []string {
 	var keyErr *knownhosts.KeyError
 	if err := callback(addr, probeAddr(addr), probeKey{}); !errors.As(err, &keyErr) {
 		return nil
 	}
 
-	var types []string
+	var types, algos []string
+	authority := false
 	for _, known := range keyErr.Want {
-		types = append(types, known.Key.Type())
+		if isAuthority(known) {
+			authority = true
+		} else {
+			types = append(types, known.Key.Type())
+		}
 	}
-	return hostKeyAlgorithms(types, true)
+	if len(types) == 0 {
+		// The default has certificates first.  With nothing but those, a device
+		// without one would fail for want of an algorithm, and not for its key.
+		return nil
+	}
+	if authority {
+		for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+			if strings.HasSuffix(algo, "-cert-v01@openssh.com") {
+				algos = append(algos, algo)
+			}
+		}
+	}
+	return append(algos, hostKeyAlgorithms(types)...)
+}
+
+// isAuthority reports whether a known_hosts entry is that of a certificate
+// authority.  The knownhosts package does not say, so its line is read again.
+func isAuthority(known knownhosts.KnownKey) bool {
+	data, err := os.ReadFile(known.Filename)
+	if err != nil {
+		return false
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	return known.Line >= 1 && known.Line <= len(lines) &&
+		bytes.HasPrefix(bytes.TrimSpace(lines[known.Line-1]), []byte("@cert-authority"))
 }
 
 // hostKeyAlgorithms returns the host key algorithms for keys of the given
 // types, each once: for an RSA key, and for a certificate of one, the
-// rsa-sha2 signatures in front of the old one, and with certs the
-// certificate variants in front of each.
-func hostKeyAlgorithms(types []string, certs bool) []string {
+// rsa-sha2 signatures in front of the old one.
+func hostKeyAlgorithms(types []string) []string {
 	var algos []string
 	add := func(names ...string) {
 		for _, name := range names {
@@ -798,16 +827,11 @@ func hostKeyAlgorithms(types []string, certs bool) []string {
 		}
 	}
 	for _, t := range types {
-		switch {
-		case t == ssh.KeyAlgoRSA && certs:
-			add(ssh.CertAlgoRSASHA512v01, ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSAv01,
-				ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
-		case t == ssh.KeyAlgoRSA:
+		switch t {
+		case ssh.KeyAlgoRSA:
 			add(ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
-		case t == ssh.CertAlgoRSAv01:
+		case ssh.CertAlgoRSAv01:
 			add(ssh.CertAlgoRSASHA512v01, ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSAv01)
-		case certs:
-			add(t+"-cert-v01@openssh.com", t)
 		default:
 			add(t)
 		}

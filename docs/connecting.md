@@ -69,7 +69,8 @@ for port 22 counts for the NETCONF port only when the files have nothing
 for the NETCONF port, never after a key mismatch or a revoked key.
 `DialHost` asks the device for the key types on file or given to
 `WithHostKey`, so a device with several host keys presents one that can
-match.
+match. It asks for a certificate, of any type, only when the files have a
+`@cert-authority` line for the host.
 
 A program without a `known_hosts` file can pass the device's key from its
 inventory with `ncssh.WithHostKey` instead of turning the check off:
