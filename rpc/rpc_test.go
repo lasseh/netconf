@@ -13,7 +13,9 @@ import (
 	"github.com/lasseh/netconf/internal/netconftest"
 )
 
-func mockSession(t *testing.T, rpcReplyInnerXML string) *netconf.Session {
+// mockSession returns a session on which every operation gets the same reply.
+// told gets every request.
+func mockSession(t *testing.T, rpcReplyInnerXML string, told ...func(req string)) *netconf.Session {
 	const hello = `
 		<hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
 			<capabilities>
@@ -22,6 +24,9 @@ func mockSession(t *testing.T, rpcReplyInnerXML string) *netconf.Session {
 			<session-id>42</session-id>
 		</hello>`
 	tr := netconftest.NewTransport(t, netconftest.Hello(hello, func(req string) []string {
+		for _, tell := range told {
+			tell(req)
+		}
 		msgID := netconftest.ExtractMessageID(req)
 		return []string{fmt.Sprintf(`
 			<rpc-reply message-id="%s" xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">

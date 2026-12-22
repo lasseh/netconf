@@ -617,9 +617,7 @@ func TestKeepalive(t *testing.T) {
 // notifications and answers nothing there, <close-session> included, unless
 // "system services netconf notification interleave" is set.
 func TestNotifications(t *testing.T) {
-	if !setupSSH(t).ServerCaps().Has(":notification:1.0") {
-		t.Skip("the device does not advertise notifications, skipping test")
-	}
+	needs(t, setupSSH(t), ":notification:1.0")
 
 	notifs := make(chan netconf.Notification, 4096)
 	ctx, tr := dialSSH(t)
@@ -1350,9 +1348,9 @@ func TestJunosLoadPatchURLRescue(t *testing.T) {
 const probeGroup = "netconf-lib-probe"
 
 // commitSession returns a session for a test that commits.  No confirmed
-// commit may be pending and the probe group must not be there when the test
-// begins, and the group is taken out of the configuration when the test is
-// over.
+// commit may be pending, nobody may have changes in the candidate and the probe
+// group must not be there when the test begins, and the group is taken out of
+// the configuration when the test is over.
 func commitSession(t *testing.T) *netconf.Session {
 	t.Helper()
 	onlyFlavor(t, "junos")
@@ -1362,6 +1360,7 @@ func commitSession(t *testing.T) *netconf.Session {
 
 	session := setupSSH(t)
 	skipIfCommitPending(t, session)
+	skipIfCandidateTaken(t, session)
 	probeAbsent(testCtx(t), t, session)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)

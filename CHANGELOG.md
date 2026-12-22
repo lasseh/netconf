@@ -22,6 +22,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ends, and not after the time to confirm.
 - A dry run of a `Change` with `Synchronize` has Junos check on both routing
   engines. It checked on one. Not verified on a device with two.
+- `transporttest.Run` also has a transport write while a reader is open, skip
+  the rest of a message in chunked framing, and block a write to a silent peer
+  before it closes the transport under it.
 
 ### Fixed
 

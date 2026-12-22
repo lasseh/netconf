@@ -857,3 +857,55 @@ func TestChunkedReaderStaysFailed(t *testing.T) {
 		})
 	}
 }
+
+// Where the next message starts is not known after one with bad framing, so
+// what is left of the stream is not read as one.
+func TestFramerStopsAfterBadFraming(t *testing.T) {
+	const next = "\n#3\nfoo\n##\n"
+	tests := []struct {
+		name, wire string
+		want       error
+	}{
+		{"chunk size", "\n#12a3\n" + next, ErrMalformedChunk},
+		{"cut short", "\n#9\nfoo", io.ErrUnexpectedEOF},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := NewFramer(strings.NewReader(tt.wire), io.Discard)
+			f.Upgrade()
+			r, err := f.MsgReader()
+			be.NilErr(t, err)
+			if err := r.Close(); !errors.Is(err, tt.want) {
+				t.Errorf("Close: got %v, want %v", err, tt.want)
+			}
+			if _, err := f.MsgReader(); !errors.Is(err, tt.want) {
+				t.Errorf("second MsgReader: got %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+// A capture that cannot be written, as on a full disk, costs no message.
+func TestFramerDebugCaptureFails(t *testing.T) {
+	disk, broken := io.Pipe()
+	be.NilErr(t, disk.CloseWithError(errors.New("disk full")))
+	var wire bytes.Buffer
+	f := NewFramer(strings.NewReader("foo]]>]]>"), &wire)
+	f.DebugCapture(broken, broken)
+
+	r, err := f.MsgReader()
+	be.NilErr(t, err)
+	got, err := io.ReadAll(r)
+	be.NilErr(t, err)
+	be.Equal(t, "foo", string(got))
+	be.NilErr(t, r.Close())
+
+	w, err := f.MsgWriter()
+	be.NilErr(t, err)
+	_, err = io.WriteString(w, "bar")
+	be.NilErr(t, err)
+	be.NilErr(t, w.Close())
+	if !strings.HasPrefix(wire.String(), "bar") {
+		t.Errorf("sent %q, want bar", wire.String())
+	}
+}

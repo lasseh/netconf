@@ -191,8 +191,23 @@ func TestCloseCannotKill(t *testing.T) {
 	be.NilErr(t, err)
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		if r, err := tr.MsgReader(); err == nil {
+			_, _ = io.ReadAll(r)
+		}
+	}()
+	time.Sleep(50 * time.Millisecond)
+
 	closed := make(chan error, 1)
 	go func() { closed <- tr.Close() }()
+	// the read is let go at once, and not when the process has left
+	select {
+	case <-read:
+	case <-time.After(10 * exitGrace):
+		t.Fatal("a read still waits for the process")
+	}
 	select {
 	case err := <-closed:
 		be.True(t, errors.Is(err, denied))

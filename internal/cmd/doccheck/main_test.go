@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +51,31 @@ func TestCheckFile(t *testing.T) {
 				t.Fatalf("got %v, want error=%t", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// run looks at tracked files and at new ones, and reports every bad link.
+func TestRun(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("good.md", "# Good\n[Self](#good)\n")
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	write("one.md", "[Gone](gone.md)\n")
+	write("two.md", "[Good](good.md#bad)\n")
+	err := run()
+	for _, want := range []string{"one.md:1", "two.md:1"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("no word of %s in: %v", want, err)
+		}
 	}
 }
