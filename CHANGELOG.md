@@ -78,6 +78,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   device is given up on as fast as before.
 - A dial with no way to log in names the key files that it found and could not
   use, such as one with a passphrase and no agent.
+- `junos.Text` reads a reply with a warning in it. It failed over the
+  `<rpc-error>`, which is in `Reply.Warnings`.
 
 ## v0.1.3 - 2026-11-09
 

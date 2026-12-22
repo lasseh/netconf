@@ -6,7 +6,9 @@ import "github.com/lasseh/netconf"
 // apart: every one of them is "operation-failed", and the message says
 // which.  The targets below read the message, as Junos 26.2 and Junos OS
 // Evolved 26.2 word it, in the default mode and with rfc-compliant set.
-// Look for them with errors.Is, on the error of any operation.
+// Look for them with errors.Is, on an error that Junos sent as an rpc-error.
+// One that it wrote into a text or JSON reply, which Text and JSON return, does
+// not match them.
 var (
 	// ErrPermissionDenied says that the login class of the user does not
 	// permit what was asked for: a request, a word of a command, a part of
