@@ -21,6 +21,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A write on a `transport/ssh` transport that is being closed fails. A reader
   that the close had woken could still write for a moment, into nothing.
+- An override or update of `junos.LoadConfiguration` and `Change`, and an
+  `rpc.EditConfig` with `default-operation` replace, are refused before they
+  are sent when they hold nothing but comments, an XML declaration or a byte
+  order mark, and when they are a value that encodes to nothing or to an empty
+  element, such as an empty slice. Such a request empties the candidate. Only
+  empty text and one empty element in a text were refused.
+- `rpc.CopyConfig` and `rpc.Validate` refuse a `Config` with a nil payload.
+  The copy asked for an empty target. `Config{Payload: ""}` still says so.
+- A configuration or filter given as XML text goes out without a byte order
+  mark and an XML declaration in front, which are not allowed inside the
+  request, so a file that has them can be sent as it is.
+- `rpc.EditConfig` takes a `*Config`, a `*URL` and a `netconf.RawXML` for what
+  they hold. It sent them wrapped in an element named after the Go type.
 
 ## v0.1.3 - 2026-11-09
 

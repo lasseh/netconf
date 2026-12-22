@@ -134,7 +134,7 @@ func TestPartialLock_ExecWithoutLockID(t *testing.T) {
 // answers that with <ok/>, so it has to be meant.
 func TestEditConfig_EmptyReplace(t *testing.T) {
 	var noBytes []byte
-	for _, config := range []any{"", " \n", noBytes, "<configuration/>"} {
+	for _, config := range []any{"", " \n", noBytes, "<configuration/>", "<!-- none -->", netconf.RawXML(nil), []*struct{}{nil}} {
 		_, err := xml.Marshal(EditConfig{Target: Candidate, DefaultOperation: ReplaceConfig, Config: config})
 		be.Nonzero(t, err)
 		be.In(t, "would empty the target", err.Error())
@@ -228,4 +228,34 @@ func TestExecOK(t *testing.T) {
 			be.In(t, "load-configuration:", err.Error())
 		})
 	}
+}
+
+// A Config or URL means the same behind a pointer, and one without a payload
+// is a mistake of the program: as the source of a copy it would empty the
+// target.
+func TestConfig_PointerAndNil(t *testing.T) {
+	out, err := xml.Marshal(EditConfig{Target: Candidate, Config: &Config{Payload: "<a/>"}})
+	be.NilErr(t, err)
+	be.In(t, "<config><a/></config>", string(out))
+	location := URL("ftp://192.0.2.1/x")
+	out, err = xml.Marshal(EditConfig{Target: Candidate, Config: &location})
+	be.NilErr(t, err)
+	be.In(t, "<url>ftp://192.0.2.1/x</url>", string(out))
+	out, err = xml.Marshal(EditConfig{Target: Candidate, Config: netconf.RawXML("<a/>")})
+	be.NilErr(t, err)
+	be.In(t, "<config><a/></config>", string(out))
+
+	for _, op := range []any{
+		EditConfig{Target: Candidate, Config: (*Config)(nil)},
+		EditConfig{Target: Candidate, Config: (*URL)(nil)},
+		CopyConfig{Source: Config{}, Target: Candidate},
+		Validate{Source: Config{}},
+	} {
+		_, err := xml.Marshal(op)
+		be.Nonzero(t, err)
+		be.In(t, "cannot be nil", err.Error())
+	}
+	out, err = xml.Marshal(CopyConfig{Source: Config{Payload: ""}, Target: Candidate})
+	be.NilErr(t, err)
+	be.In(t, "<source><config></config></source>", string(out))
 }

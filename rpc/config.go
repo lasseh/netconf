@@ -76,7 +76,9 @@ func (u URL) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 }
 
 // Config is an inline configuration payload used as an operation source.
-// Payload may be a raw XML string, []byte, or any xml-marshalable value.
+// Payload may be a raw XML string, []byte, or any xml-marshalable value.  With
+// a nil Payload the operation fails before anything is sent.  Payload "" is an
+// empty configuration.
 type Config struct {
 	Payload any
 }
@@ -86,6 +88,9 @@ func (Config) isSource() {}
 // MarshalXML encodes the caller's start element (e.g. <source>) containing a
 // <config> child wrapping Payload.
 func (c Config) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if c.Payload == nil {
+		return errors.New("the payload of a config cannot be nil")
+	}
 	if err := e.EncodeToken(start); err != nil {
 		return err
 	}
@@ -288,6 +293,20 @@ func (rpc EditConfig) MarshalXML(e *xml.Encoder, _ xml.StartElement) error {
 		DefaultOperation: rpc.DefaultOperation,
 		TestOption:       rpc.TestOption,
 		ErrorOption:      rpc.ErrorOption,
+	}
+
+	// a pointer to one of the two types with a meaning of their own
+	switch v := rpc.Config.(type) {
+	case *Config:
+		if v == nil {
+			return errors.New("edit-config: config cannot be nil")
+		}
+		rpc.Config = *v
+	case *URL:
+		if v == nil {
+			return errors.New("edit-config: config cannot be nil")
+		}
+		rpc.Config = *v
 	}
 
 	if _, explicit := rpc.Config.(Config); !explicit && rpc.Config != nil &&

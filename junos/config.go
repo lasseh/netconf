@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -280,7 +281,7 @@ func (op LoadConfiguration) MarshalXML(e *xml.Encoder, _ xml.StartElement) error
 		return errors.New("load-configuration: config cannot be nil")
 	case op.Config != nil && op.URL != "":
 		return errors.New("load-configuration: give Config or URL, not both")
-	case (op.Action == LoadOverride || op.Action == LoadUpdate) && op.URL == "" && xmlutil.IsEmpty(op.Config):
+	case (op.Action == LoadOverride || op.Action == LoadUpdate) && op.URL == "" && op.isEmpty():
 		return fmt.Errorf("load-configuration: an empty %s would empty the candidate", op.Action)
 	}
 	switch op.Action {
@@ -360,6 +361,22 @@ func (op LoadConfiguration) MarshalXML(e *xml.Encoder, _ xml.StartElement) error
 	}
 
 	return xmlutil.EncodePayload(e, start, "<"+element+">"+textEscaper.Replace(text)+"</"+element+">")
+}
+
+// textComment is a comment of the text format.
+var textComment = regexp.MustCompile(`(?s)/\*.*?\*/|#[^\n]*`)
+
+// isEmpty reports whether Config has no configuration in it.
+func (op LoadConfiguration) isEmpty() bool {
+	if op.Format == FormatText {
+		switch config := op.Config.(type) {
+		case string:
+			return xmlutil.IsEmpty(textComment.ReplaceAllString(config, ""))
+		case []byte:
+			return xmlutil.IsEmpty(textComment.ReplaceAll(config, nil))
+		}
+	}
+	return xmlutil.IsEmpty(op.Config)
 }
 
 // textEscaper escapes what character data cannot hold and nothing more.
