@@ -104,9 +104,11 @@ Read [Change safety](junos.md#change-safety) before you use
   `Confirm`.
 - Never commit or run a commit check from `Verify`, on any session.
 - Set `Confirm` long enough for the commit, `Verify` and the confirmation.
+- `junos.ErrCommitPending` means that somebody's confirmed commit waits for
+  its confirmation, and nothing was committed. Do not confirm it. Try again
+  later.
 - A dry run is not read-only. It loads the change and can send a commit
-  check, and on Junos 26.2 a commit check from any session confirms a
-  pending confirmed commit.
+  check.
 - A nil error with `result.Committed` false is a success when `DryRun` is
   set or `result.Diff` is empty. See
   [Changing configuration](junos.md#changing-configuration).

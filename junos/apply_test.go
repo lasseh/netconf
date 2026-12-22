@@ -84,7 +84,9 @@ const (
 	stepCommit    = "commit"
 	stepConfirmed = "commit confirmed"
 	stepConfirm   = "confirm"
-	// A change taken back: the configuration from before it, and its commit.
+	// A change taken back: whether it still waits, the configuration from
+	// before it, and its commit.
+	stepWaits      = "history again"
 	stepBack       = "rollback 1"
 	stepBackCommit = "commit back"
 )
@@ -169,6 +171,8 @@ func (d *changeDevice) receive(op string) answer {
 		step, a.body = stepLoad, loadOK
 	case strings.HasPrefix(op, `<get-configuration compare="rollback" rollback="0"`):
 		step, a.body = stepCompare, diffReply
+	case strings.HasPrefix(op, "<get-commit-information") && d.confirmed:
+		step, a.body = stepWaits, commitsConfirmed
 	case strings.HasPrefix(op, "<get-commit-information"):
 		step, a.body = stepHistory, commitsConfirmed
 	case strings.HasPrefix(op, "<commit-configuration><check>"):
@@ -247,6 +251,8 @@ func TestChangeApply(t *testing.T) {
 		unlock = `<unlock xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><target><candidate/></target></unlock>`
 		load   = `<load-configuration action="set" format="text"><configuration-set>set system ntp server 192.0.2.1</configuration-set></load-configuration>`
 		diff   = `<get-configuration compare="rollback" rollback="0" format="text"></get-configuration>`
+		// nobody's confirmed commit may wait, see ErrCommitPending
+		history = `<get-commit-information></get-commit-information>`
 	)
 
 	tests := []struct {
@@ -258,7 +264,7 @@ func TestChangeApply(t *testing.T) {
 			name:   "under a lock",
 			change: func(c *junos.Change) { c.Comment = "add ntp server" },
 			want: []string{
-				lock, load, diff,
+				lock, load, diff, history,
 				`<commit-configuration><log>add ntp server</log></commit-configuration>`,
 				unlock,
 			},
@@ -268,7 +274,7 @@ func TestChangeApply(t *testing.T) {
 			change: func(c *junos.Change) { c.Private = true },
 			want: []string{
 				`<open-configuration><private></private></open-configuration>`,
-				load, diff,
+				load, diff, history,
 				`<commit-configuration></commit-configuration>`,
 				`<close-configuration></close-configuration>`,
 			},
@@ -281,7 +287,7 @@ func TestChangeApply(t *testing.T) {
 				c.Confirm = 5 * time.Minute
 			},
 			want: []string{
-				lock, load, diff,
+				lock, load, diff, history,
 				`<commit-configuration><confirmed></confirmed><confirm-timeout>5</confirm-timeout><log>add ntp server</log></commit-configuration>`,
 				`<commit-configuration></commit-configuration>`,
 				unlock,
@@ -296,7 +302,7 @@ func TestChangeApply(t *testing.T) {
 				c.Confirm = time.Minute
 			},
 			want: []string{
-				lock, load, diff,
+				lock, load, diff, history,
 				`<commit-configuration><confirmed></confirmed><confirm-timeout>1</confirm-timeout><full></full></commit-configuration>`,
 				`<commit-configuration></commit-configuration>`,
 				unlock,
@@ -310,7 +316,7 @@ func TestChangeApply(t *testing.T) {
 				c.Confirm = 90 * time.Second
 			},
 			want: []string{
-				lock, load, diff,
+				lock, load, diff, history,
 				`<commit-configuration><confirmed></confirmed><confirm-timeout>2</confirm-timeout><synchronize></synchronize></commit-configuration>`,
 				`<commit-configuration><synchronize></synchronize></commit-configuration>`,
 				unlock,
@@ -369,7 +375,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 	// pending is the commit history while the change waits for its
 	// confirmation, with what else the test has in store
 	pending := func(more map[string]answer) map[string]answer {
-		script := map[string]answer{stepHistory: {body: commitsPending}}
+		script := map[string]answer{stepWaits: {body: commitsPending}}
 		maps.Copy(script, more)
 		return script
 	}
@@ -380,7 +386,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCompare: {body: diffEmpty}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepUnlock},
 		},
 		{
 			name:   "the device has it already, private copy",
@@ -388,7 +394,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCompare: {body: diffEmpty}}
 			},
-			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepClose},
+			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepHistory, stepClose},
 		},
 		{
 			// the commit history is read first: nothing waits there
@@ -435,8 +441,66 @@ func TestChangeApply_WaysOut(t *testing.T) {
 				return map[string]answer{stepHistory: {body: commitsPending}}
 			},
 			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepRollback, stepUnlock},
-			says:      "junos: commit check: a confirmed commit is pending and a commit check would confirm it: made by operator through netconf at ",
+			says:      "junos: a confirmed commit is pending, and a commit or a commit check would confirm it: made by operator through netconf at ",
 			is:        []error{junos.ErrCommitPending},
+			diff:      wantDiff,
+		},
+		{
+			// The commit would confirm it, and what was committed on trial
+			// would stay for good.
+			name: "a confirmed commit is pending",
+			change: func(c *junos.Change, _ context.CancelFunc) {
+				c.Review = func(context.Context, string) error { return errReview }
+			},
+			script: func(context.CancelFunc) map[string]answer {
+				return map[string]answer{stepHistory: {body: commitsPending}}
+			},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepRollback, stepUnlock},
+			says:      "junos: a confirmed commit is pending, and a commit or a commit check would confirm it: made by operator through netconf at ",
+			is:        []error{junos.ErrCommitPending},
+			isNot:     []error{junos.ErrCommitUnknown, junos.ErrNotConfirmed, errReview},
+			diff:      wantDiff,
+		},
+		{
+			name:   "a confirmed commit is pending, private copy",
+			change: private,
+			script: func(context.CancelFunc) map[string]answer {
+				return map[string]answer{stepHistory: {body: commitsPending}}
+			},
+			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepHistory, stepClose},
+			is:        []error{junos.ErrCommitPending},
+			diff:      wantDiff,
+		},
+		{
+			name:   "a confirmed commit is pending before another one",
+			change: reverting,
+			script: func(context.CancelFunc) map[string]answer {
+				return map[string]answer{stepHistory: {body: commitsPending}}
+			},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepRollback, stepUnlock},
+			is:        []error{junos.ErrCommitPending},
+			isNot:     []error{errVerify, junos.ErrNotConfirmed},
+			diff:      wantDiff,
+		},
+		{
+			// The device has it for as long as the confirmed commit waits,
+			// which may be how it got there.
+			name: "the device has it already while a confirmed commit is pending",
+			script: func(context.CancelFunc) map[string]answer {
+				return map[string]answer{stepCompare: {body: diffEmpty}, stepHistory: {body: commitsPending}}
+			},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepUnlock},
+			is:        []error{junos.ErrCommitPending},
+		},
+		{
+			name: "the commit history does not come",
+			script: func(context.CancelFunc) map[string]answer {
+				return map[string]answer{stepHistory: {body: refused}}
+			},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepRollback, stepUnlock},
+			says:      "junos: commit history: ",
+			is:        []error{netconf.ErrOperationFailed},
+			isNot:     []error{junos.ErrCommitPending, junos.ErrCommitUnknown},
 			diff:      wantDiff,
 		},
 		{
@@ -473,13 +537,13 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			diff:      wantDiff,
 		},
 		{
-			// nothing to check, so nothing to look for either
+			// nothing to check
 			name:   "dry run of what the device has already",
 			change: func(c *junos.Change, _ context.CancelFunc) { c.DryRun = true },
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCompare: {body: diffEmpty}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepUnlock},
 		},
 		{
 			name: "the lock is somebody else's",
@@ -518,7 +582,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepOpen: {body: openPrivateLocked}, stepCommit: {body: lockDenied}}
 			},
-			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepCommit, stepClose},
+			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepHistory, stepCommit, stepClose},
 			says:      "junos: commit: ",
 			is:        []error{netconf.ErrLockDenied},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -628,7 +692,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 					return errReview
 				}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepRollback, stepUnlock},
 			says:      "junos: review: ",
 			is:        []error{errReview},
 			diff:      wantDiff,
@@ -643,7 +707,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 					return nil
 				}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepRollback, stepUnlock},
 			is:        []error{context.Canceled},
 			isNot:     []error{junos.ErrCommitUnknown},
 			diff:      wantDiff,
@@ -653,7 +717,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: commitFailed}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "interface-mode access is allowed only for untagged interfaces",
 			is:        []error{netconf.ErrInvalidValue},
 			isNot:     []error{junos.ErrCommitUnknown, junos.ErrNotConfirmed},
@@ -666,7 +730,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: commitFailed + notXML}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "interface-mode access is allowed only for untagged interfaces",
 			is:        []error{netconf.ErrInvalidValue},
 			isNot:     []error{junos.ErrCommitUnknown, junos.ErrNotConfirmed},
@@ -682,7 +746,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: commitPrivateConflict}}
 			},
-			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepCommit, stepClose},
+			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepHistory, stepCommit, stepClose},
 			says:      "statement does not match patch",
 			is:        []error{netconf.ErrElementNotFound},
 			isNot:     []error{junos.ErrCommitUnknown, junos.ErrNotConfirmed},
@@ -695,7 +759,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: ""}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "junos: commit: ",
 			is:        []error{junos.ErrCommitUnknown, netconf.ErrElementNotFound},
 			diff:      wantDiff,
@@ -708,7 +772,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: commitDone + notXML}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "junos: commit: ",
 			is:        []error{junos.ErrCommitUnknown},
 			isNot:     []error{netconf.ErrElementNotFound},
@@ -719,7 +783,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: "<ok/><unfinished>"}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "junos: commit: ",
 			is:        []error{junos.ErrCommitUnknown},
 			isNot:     []error{netconf.ErrElementNotFound},
@@ -732,7 +796,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: strings.Replace(commitSynchronizeIgnored, "<ok/>\n", "", 1)}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "'synchronize' ignored",
 			is:        []error{junos.ErrCommitUnknown, netconf.ErrElementNotFound},
 			diff:      wantDiff,
@@ -763,7 +827,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(cancel context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {silent: true, then: cancel}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "junos: commit: ",
 			is:        []error{junos.ErrCommitUnknown, context.Canceled},
 			isNot:     []error{junos.ErrNotConfirmed},
@@ -774,7 +838,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {dies: true}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit},
 			is:        []error{junos.ErrCommitUnknown, netconf.ErrClosed},
 			saysNot:   "not unlocked",
 			diff:      wantDiff,
@@ -785,7 +849,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(cancel context.CancelFunc) map[string]answer {
 				return map[string]answer{stepConfirmed: {silent: true, then: cancel}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepRollback, stepUnlock},
 			is:        []error{junos.ErrCommitUnknown},
 			isNot:     []error{junos.ErrNotConfirmed},
 			diff:      wantDiff,
@@ -797,7 +861,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: `<commit-results><routing-engine><name>re1</name><commit-success/></routing-engine></commit-results>` + refused}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "operation-failed",
 			is:        []error{junos.ErrCommitUnknown},
 			isNot:     []error{junos.ErrNotConfirmed},
@@ -808,7 +872,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepCommit: {body: `<ok/>` + refused}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			is:        []error{junos.ErrCommitUnknown},
 			diff:      wantDiff,
 		},
@@ -818,7 +882,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepConfirm: {body: `<commit-results><routing-engine><name>re1</name><commit-success/></routing-engine></commit-results>` + refused}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepConfirm, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepConfirm, stepUnlock},
 			is:        []error{junos.ErrCommitUnknown},
 			isNot:     []error{junos.ErrNotConfirmed},
 			diff:      wantDiff,
@@ -834,7 +898,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 					stepRollback: {body: accessRevoked},
 				}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepRollback, stepUnlock},
 			says:      "access has been revoked",
 			saysNot:   "may hold the change",
 			is:        []error{netconf.ErrOperationFailed},
@@ -850,7 +914,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepConfirm: {body: accessRevoked}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepConfirm, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepConfirm, stepUnlock},
 			says:      "access has been revoked",
 			is:        []error{junos.ErrNotConfirmed, netconf.ErrOperationFailed},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -864,7 +928,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 				c.Confirm = 5 * time.Minute
 				c.Verify = func(context.Context) error { return errVerify }
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepUnlock},
 			says:      "junos: verify: ",
 			is:        []error{junos.ErrNotConfirmed, errVerify},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -878,7 +942,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return pending(nil)
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepBack, stepBackCommit, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit, stepUnlock},
 			says:      "junos: verify: ",
 			is:        []error{errVerify},
 			isNot:     []error{junos.ErrNotConfirmed, junos.ErrCommitUnknown},
@@ -890,7 +954,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			// not loaded, and the device alone knows what is in effect.
 			name:      "verify says no, and the change no longer waits",
 			change:    reverting,
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepUnlock},
 			says:      "not taken back",
 			is:        []error{junos.ErrCommitUnknown, errVerify},
 			isNot:     []error{junos.ErrNotConfirmed},
@@ -900,9 +964,9 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			name:   "verify says no, and the commit history cannot be read",
 			change: reverting,
 			script: func(context.CancelFunc) map[string]answer {
-				return map[string]answer{stepHistory: {body: refused}}
+				return map[string]answer{stepWaits: {body: refused}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepUnlock},
 			says:      "not taken back",
 			is:        []error{junos.ErrNotConfirmed, errVerify},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -915,7 +979,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return pending(map[string]answer{stepBack: {body: refused}})
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepBack, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepRollback, stepUnlock},
 			says:      "not taken back",
 			is:        []error{junos.ErrNotConfirmed, errVerify, netconf.ErrOperationFailed},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -927,7 +991,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return pending(map[string]answer{stepBackCommit: {body: refused}})
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepBack, stepBackCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit, stepRollback, stepUnlock},
 			says:      "not taken back",
 			is:        []error{junos.ErrNotConfirmed, errVerify, netconf.ErrOperationFailed},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -939,7 +1003,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(cancel context.CancelFunc) map[string]answer {
 				return pending(map[string]answer{stepBackCommit: {silent: true, then: cancel}})
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepBack, stepBackCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit, stepRollback, stepUnlock},
 			says:      "not taken back",
 			is:        []error{junos.ErrCommitUnknown, errVerify, context.Canceled},
 			isNot:     []error{junos.ErrNotConfirmed},
@@ -960,7 +1024,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return pending(nil)
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepUnlock},
 			says:      "not taken back: junos: the time to confirm is up",
 			is:        []error{junos.ErrNotConfirmed, context.DeadlineExceeded},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -978,7 +1042,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return pending(map[string]answer{stepBackCommit: {silent: true}})
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepHistory, stepBack, stepBackCommit, stepRollback, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepWaits, stepBack, stepBackCommit, stepRollback, stepUnlock},
 			says:      "not taken back",
 			is:        []error{junos.ErrCommitUnknown, errVerify, context.DeadlineExceeded},
 			isNot:     []error{junos.ErrNotConfirmed},
@@ -996,7 +1060,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return pending(map[string]answer{stepConfirm: {body: refused}})
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepConfirm, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepConfirm, stepUnlock},
 			says:      "junos: confirm commit: ",
 			is:        []error{junos.ErrNotConfirmed, netconf.ErrOperationFailed},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -1013,7 +1077,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 					return nil
 				}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepUnlock},
 			is:        []error{junos.ErrNotConfirmed, context.DeadlineExceeded},
 			diff:      wantDiff,
 		},
@@ -1027,7 +1091,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 					return nil
 				}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepUnlock},
 			is:        []error{junos.ErrNotConfirmed, context.Canceled},
 			diff:      wantDiff,
 		},
@@ -1037,7 +1101,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepConfirm: {body: refused}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepConfirm, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepConfirm, stepUnlock},
 			says:      "junos: confirm commit: ",
 			is:        []error{junos.ErrNotConfirmed, netconf.ErrOperationFailed},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -1049,7 +1113,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepConfirm: {body: refused + notXML}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepConfirm, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepConfirm, stepUnlock},
 			says:      "junos: confirm commit: ",
 			is:        []error{junos.ErrNotConfirmed, netconf.ErrOperationFailed},
 			isNot:     []error{junos.ErrCommitUnknown},
@@ -1061,7 +1125,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(cancel context.CancelFunc) map[string]answer {
 				return map[string]answer{stepConfirm: {silent: true, then: cancel}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepConfirmed, stepConfirm, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepConfirmed, stepConfirm, stepUnlock},
 			says:      "junos: confirm commit: ",
 			is:        []error{junos.ErrCommitUnknown, context.Canceled},
 			isNot:     []error{junos.ErrNotConfirmed},
@@ -1074,7 +1138,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepUnlock: {body: refused}}
 			},
-			wantSteps: []string{stepLock, stepLoad, stepCompare, stepCommit, stepUnlock},
+			wantSteps: []string{stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepUnlock},
 			says:      "the candidate was not unlocked, closing the session does that",
 			committed: true,
 			diff:      wantDiff,
@@ -1097,7 +1161,7 @@ func TestChangeApply_WaysOut(t *testing.T) {
 			script: func(context.CancelFunc) map[string]answer {
 				return map[string]answer{stepClose: {body: refused}}
 			},
-			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepCommit, stepClose},
+			wantSteps: []string{stepOpen, stepLoad, stepCompare, stepHistory, stepCommit, stepClose},
 			says:      "the private copy was not closed, closing the session does that",
 			committed: true,
 			diff:      wantDiff,
@@ -1191,7 +1255,7 @@ func TestChangeApply_Revert(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			dev := newChangeDevice(t, map[string]answer{stepHistory: {body: commitsPending}})
+			dev := newChangeDevice(t, map[string]answer{stepWaits: {body: commitsPending}})
 			change := ntp()
 			change.Confirm = 5 * time.Minute
 			change.Verify = func(context.Context) error { return errVerify }
@@ -1207,7 +1271,7 @@ func TestChangeApply_Revert(t *testing.T) {
 
 			// the steps after the confirmed commit, without the unlock
 			_, ops := dev.received()
-			be.AllEqual(t, tc.want, ops[4:len(ops)-1])
+			be.AllEqual(t, tc.want, ops[5:len(ops)-1])
 		})
 	}
 }
@@ -1382,7 +1446,7 @@ func TestChangeApply_Traced(t *testing.T) {
 	}{
 		{
 			name: "under a lock",
-			want: []string{"lock", "load-configuration", "get-configuration", "commit-configuration", "unlock"},
+			want: []string{"lock", "load-configuration", "get-configuration", "get-commit-information", "commit-configuration", "unlock"},
 		},
 		{
 			name:   "in a private copy, checked",
@@ -1392,7 +1456,7 @@ func TestChangeApply_Traced(t *testing.T) {
 		{
 			name:   "confirmed",
 			change: func(c *junos.Change) { c.Confirm = time.Minute },
-			want:   []string{"lock", "load-configuration", "get-configuration", "commit-configuration", "commit-configuration", "unlock"},
+			want:   []string{"lock", "load-configuration", "get-configuration", "get-commit-information", "commit-configuration", "commit-configuration", "unlock"},
 		},
 		{
 			// the candidate is put back, which is a load as well
@@ -1467,7 +1531,7 @@ func TestChangeApply_LockWait(t *testing.T) {
 		be.True(t, result.Committed)
 
 		steps, _ := dev.received()
-		be.AllEqual(t, []string{stepLock, stepLock, stepLock, stepLoad, stepCompare, stepCommit, stepUnlock}, steps)
+		be.AllEqual(t, []string{stepLock, stepLock, stepLock, stepLoad, stepCompare, stepHistory, stepCommit, stepUnlock}, steps)
 	})
 
 	t.Run("a lock that is held for longer", func(t *testing.T) {
@@ -1647,7 +1711,7 @@ func TestChangeApply_LockWait(t *testing.T) {
 		be.NilErr(t, err)
 		be.True(t, result.Committed)
 		steps, _ := dev.received()
-		be.AllEqual(t, []string{stepOpen, stepLoad, stepCompare, stepCommit, stepClose}, steps)
+		be.AllEqual(t, []string{stepOpen, stepLoad, stepCompare, stepHistory, stepCommit, stepClose}, steps)
 	})
 
 	t.Run("a wait below zero", func(t *testing.T) {

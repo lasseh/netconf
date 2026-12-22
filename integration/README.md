@@ -7,8 +7,8 @@ device or run it against netopeer2 in Docker.
 By default the tests only read, apart from commit checks, which commit
 nothing. Junos 26.2 on vJunos-router takes a commit check from any session
 as the confirmation of a pending confirmed commit, see
-[Change safety](../docs/junos.md#change-safety), so the tests send none
-while one is pending. Tests that load or commit run only when
+[Change safety](../docs/junos.md#change-safety), so the tests neither check
+nor commit while one is pending. Tests that load or commit run only when
 `NETCONF_DUT_CHANGE_DRYRUN` or `NETCONF_DUT_CHANGE_COMMIT` is set.
 
 The `integration` build tag keeps the tests out of `make test`, and every
@@ -285,8 +285,9 @@ With `NETCONF_DUT_CHANGE_COMMIT` and the `junos` flavor:
   is committed.
 - `TestJunosStandardConfirmedCommit` makes a confirmed commit with
   `rpc.Commit` and ends its session, and another session confirms it with
-  a commit check. Meanwhile a `junos.Change` dry run on the other session
-  has to fail with `junos.ErrCommitPending` and send no commit check.
+  a commit check. Meanwhile a `junos.Change` on the other session, as a dry
+  run and to commit, has to fail with `junos.ErrCommitPending` and leave the
+  commit pending.
   Without `:confirmed-commit:1.1`, `<cancel-commit>` has to fail with
   `junos.ErrUnsupported`, from `rpc.CancelCommit` and as
   `<cancel-commit/>`.

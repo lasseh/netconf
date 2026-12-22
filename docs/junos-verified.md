@@ -56,7 +56,7 @@ always name the run date or library commit. CI builds netopeer2 from its
 | [A control character reads back as `&#167;`](#control-characters-in-statements) | Junos 26.2 | Nothing. The value cannot be recovered. |
 | [A set load fails after a refused `<edit-config>`](#set-loads-after-a-refused-edit-config) | Junos 26.2 on vJunos-switch and Junos OS Evolved 26.2 | `junos.Change` sends no `<edit-config>`. |
 | [`<cancel-commit>` is refused](#no-cancel-commit) | Junos 26.2 | `rpc.CancelCommit` fails with an error that matches `junos.ErrUnsupported`. |
-| [A commit check confirms another session's pending commit](#commit-checks-confirm-a-pending-commit) | Junos 26.2 on vJunos-router | A `junos.Change` dry run sends no commit check and fails with `junos.ErrCommitPending`. |
+| [A commit check confirms another session's pending commit](#commit-checks-confirm-a-pending-commit) | Junos 26.2 on vJunos-router | `junos.Change` sends neither a commit nor a commit check, and fails with `junos.ErrCommitPending`. |
 | [A commit comment over 512 bytes is refused](#commit-comments-over-512-bytes) | Junos 26.2 | `junos.CommitConfiguration` and `junos.Change` refuse it before they send anything. |
 | [An empty commit adds a history entry](#commits-with-nothing-to-commit) | Junos 26.2 | `junos.Change` commits nothing when its load changed nothing. |
 | [A failed commit check can take over 30 seconds](#slow-commit-checks) | Junos 25.4 on an EX4100 | Nothing. Allow for it in the deadline. |
@@ -179,8 +179,8 @@ confirms a pending confirmed commit, whether the Junos
 `<commit-configuration>` or the standard `<commit>` made it. A confirmation
 by a commit check adds no entry to the commit history.
 
-A `junos.Change` dry run reads the commit history first, and while a
-confirmed commit is pending it sends no commit check and fails with
+`junos.Change` reads the commit history first, and while a confirmed commit
+is pending it sends neither a commit nor a commit check and fails with
 `junos.ErrCommitPending`. See [Change safety](junos.md#change-safety).
 
 ### Commit comments over 512 bytes

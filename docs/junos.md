@@ -204,6 +204,9 @@ case err != nil:
 fmt.Println(result.Diff) // empty when the load changed nothing; then nothing was committed
 ```
 
+`junos.ErrCommitPending` is among the errors of the last case: somebody's
+confirmed commit waits for its confirmation, so try again later.
+
 With `junos.LoadPatch`, an empty `Diff` can mean that Junos 26.2 read no
 patch, see
 [Lower-level configuration operations](#lower-level-configuration-operations).
@@ -255,14 +258,18 @@ as that literal. See
   `Apply` counts from when it sends the commit, which can take a minute on
   a large configuration, and gives up before Junos does, failing with
   `junos.ErrNotConfirmed`.
+- Junos 26.2 takes a commit or a commit check from any session as the
+  confirmation of a pending confirmed commit. So `Apply` reads the commit
+  history after the compare, and while a confirmed commit is pending it
+  fails with `junos.ErrCommitPending`, which names who made it. It commits
+  and checks nothing, and the result still has the diff. That goes for a
+  dry run, and for a load that changed nothing: the device may be about to
+  go back to a configuration without it. With `Private`, a confirmed commit
+  that somebody makes after that read is confirmed all the same, so
+  coordinate changes on the device.
+- `Apply` needs a login class that may read the commit history.
 - A dry run is not read-only. It loads, and with a non-empty diff it sends
-  a commit check, which Junos 26.2 treats as the confirmation of a pending
-  confirmed commit from any session. So `Apply` reads the commit history
-  first, and while a confirmed commit is pending it fails with
-  `junos.ErrCommitPending`, which names who made it, and sends no check.
-  The result still has the diff. A confirmed commit made between that read
-  and the check is confirmed all the same, so coordinate changes on the
-  device.
+  a commit check.
 - After `junos.ErrNotConfirmed`, the change stays in effect until Junos
   goes back, which can be well after the time to confirm is up, so check
   the device first. After `junos.ErrCommitUnknown`, see

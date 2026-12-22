@@ -20,8 +20,7 @@ go run ./examples/junos-change -host router1.example.net -user automation -confi
 ```
 
 Without `-commit`, the program sets `Private` and `DryRun`. It prints the
-diff to stdout and, if it is not empty and no confirmed commit is
-pending, sends a commit check. It logs a token, device warnings and a
+diff to stdout and, if it is not empty, sends a commit check. It logs a token, device warnings and a
 status line to stderr:
 
 ```text
@@ -51,8 +50,9 @@ the diff, so read a dry run's diff first.
 Keep the token, which is also in the commit comment. Not every failure
 means nothing changed:
 
-- `junos.ErrCommitPending` in a dry run means a confirmed commit is
-  pending, so no check was sent. Try again later.
+- `junos.ErrCommitPending` means a confirmed commit is pending, which a
+  commit or a commit check would confirm, so neither was sent. Try again
+  later.
 - `netconf.ErrLockDenied` with `-commit`, or `junos.ErrCandidateModified`,
   means another session holds the lock or the candidate holds
   [uncommitted changes](../../docs/junos.md#lock-and-candidate-conflicts).

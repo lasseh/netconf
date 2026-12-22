@@ -166,8 +166,8 @@ func chunkedAround(t *testing.T, boundary int) (sizes []int, moved int) {
 // <cancel-commit> at all, in either spelling: it advertises
 // :confirmed-commit:1.0, which has none.
 //
-// While the commit waits, a dry run of a junos.Change is held to leaving it
-// alone: its commit check would be the confirmation.
+// While the commit waits, a junos.Change is held to leaving it alone, as a dry
+// run and to commit: either would be the confirmation.
 func TestJunosStandardConfirmedCommit(t *testing.T) {
 	other := commitSession(t)
 	cfg := harmless(t)
@@ -220,6 +220,19 @@ func TestJunosStandardConfirmedCommit(t *testing.T) {
 	t.Logf("a dry run while the commit is pending: %v", err)
 	be.In(t, probeGroup, result.Diff)
 	be.False(t, result.Committed)
+	be.True(t, commits(ctx, t, other)[0].Pending)
+
+	// So does one that would commit, under the lock, which Junos hands out.
+	be.NilErr(t, rpc.Lock{Target: rpc.Candidate}.Exec(ctx, other))
+	be.NilErr(t, rpc.Unlock{Target: rpc.Candidate}.Exec(ctx, other))
+	result, err = junos.Change{Format: junos.FormatSet, Config: dry}.Apply(ctx, other)
+	be.True(t, errors.Is(err, junos.ErrCommitPending))
+	t.Logf("a change while the commit is pending: %v", err)
+	be.False(t, result.Committed)
+	// and one that changes nothing, which the device is about to take back
+	result, err = junos.Change{Format: junos.FormatSet, Config: "set groups " + probeGroup}.Apply(ctx, other)
+	be.True(t, errors.Is(err, junos.ErrCommitPending))
+	be.Equal(t, "", result.Diff)
 	be.True(t, commits(ctx, t, other)[0].Pending)
 
 	// and another session confirms it

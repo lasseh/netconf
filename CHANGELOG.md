@@ -5,6 +5,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- `Change.Apply` fails with `ErrCommitPending` while somebody's confirmed
+  commit waits for its confirmation. Only a dry run did. Junos takes any
+  commit for the confirmation, so a change made the pending commit
+  permanent, one that its own `Verify` had turned down included, and
+  reported success. That goes for a change that finds nothing to commit as
+  well, since the device may be about to go back. `Apply` reads the commit
+  history once more for it, after the compare and before `Review`, so the
+  login class has to permit that. The text of `ErrCommitPending` names the
+  commit next to the commit check.
+
 ## v0.1.3 - 2026-11-09
 
 ### Added
