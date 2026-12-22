@@ -250,6 +250,12 @@ func (c Change) Apply(ctx context.Context, session *netconf.Session) (result Cha
 		return result, err
 	}
 
+	// With the context over nothing is asked for, so nothing is given back:
+	// a lock or a private copy the caller has on the session stays.
+	if err := ctx.Err(); err != nil {
+		return result, fmt.Errorf("junos: %w", err)
+	}
+
 	if err := c.reserve(ctx, session); err != nil {
 		return result, err
 	}
@@ -600,7 +606,7 @@ func revertComment(comment string) string {
 	if comment != "" {
 		s += ": " + comment
 	}
-	for len(s) > maxComment {
+	for writtenLen(s) > maxComment {
 		_, size := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-size]
 	}

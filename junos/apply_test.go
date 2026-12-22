@@ -1270,11 +1270,18 @@ func TestChangeApply_Revert(t *testing.T) {
 			want:   []string{history, back, `<commit-configuration><synchronize></synchronize><log>taken back</log></commit-configuration>`},
 		},
 		{
-			// cut to 512 bytes, between characters
+			// cut to 512 bytes, between characters: a half one would not fit
 			name:   "with a comment as long as Junos takes",
-			change: func(c *junos.Change) { c.Comment = long[:510] },
+			change: func(c *junos.Change) { c.Comment = "a" + long[:510] },
 			want: []string{history, back,
-				`<commit-configuration><log>taken back: ` + long[:500] + `</log></commit-configuration>`},
+				`<commit-configuration><log>taken back: a` + long[:498] + `</log></commit-configuration>`},
+		},
+		{
+			// it goes out as U+FFFD, which is three bytes
+			name:   "with a long comment that is not all UTF-8",
+			change: func(c *junos.Change) { c.Comment = "\xe5" + strings.Repeat("x", 505) },
+			want: []string{history, back,
+				`<commit-configuration><log>taken back: ` + "\uFFFD" + strings.Repeat("x", 497) + `</log></commit-configuration>`},
 		},
 	}
 	for _, tc := range tests {
@@ -1311,6 +1318,23 @@ func TestChangeApply_DryRunSynchronize(t *testing.T) {
 	be.NilErr(t, err)
 	_, ops := dev.received()
 	be.True(t, slices.Contains(ops, `<commit-configuration><check></check><synchronize></synchronize></commit-configuration>`))
+}
+
+// With the context over the device hears nothing, an unlock least of all: the
+// lock it would give back is one the caller took on the session.
+func TestChangeApply_ContextOver(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		dev := newChangeDevice(t, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		change := ntp()
+		change.Private = private
+
+		_, err := change.Apply(ctx, dev.sess)
+		be.True(t, errors.Is(err, context.Canceled))
+		steps, _ := dev.received()
+		be.Equal(t, 0, len(steps))
+	}
 }
 
 // What cannot work is refused before the device hears of the change.

@@ -57,6 +57,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for a certificate of any type, and not only of the type of the authority's
   key. With a plain key on file it asks for no certificate, so a device that
   has both presents the key it is known by. Both failed the dial.
+- `Change.Revert` works with a comment that is near 512 bytes and holds bytes
+  that are no UTF-8. The commit that takes the change back was refused before
+  it was sent, over its own comment.
+- `Change.Apply` with a context that is over sends nothing. It sent an unlock,
+  or closed the private copy, which gave back what the caller held on the
+  session.
 
 ## v0.1.3 - 2026-11-09
 
