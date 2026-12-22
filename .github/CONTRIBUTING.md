@@ -28,6 +28,7 @@ Every check runs through Make, and `make help` lists the targets:
 | --- | --- |
 | `make build` | Compiles every package and vets it with the `integration` tag |
 | `make build-linux` | Cross-compiles for Linux on amd64 and 32-bit 386 |
+| `make build-windows` | Compiles all packages and tests for Windows |
 | `make test` | Runs the unit tests with the race detector. `TESTFLAGS` adds flags, such as `TESTFLAGS=-count=1` to skip cached results |
 | `make lint` | Runs golangci-lint |
 | `make docs-check` | Checks local inline links, image sources and ATX heading anchors in Markdown, not external URLs or Markdown extensions |
@@ -43,11 +44,11 @@ Every check runs through Make, and `make help` lists the targets:
 | `make integration-netopeer2` | Runs the integration suite against netopeer2 in Docker |
 | `make junos-schema` | Compares what package `junos` reads with the YANG modules of every Junos release, see [Tests](#tests) |
 
-A change is ready when `make check`, `make tidy` and `make build-linux` are
-clean.
+A change is ready when `make check`, `make tidy`, `make build-linux` and
+`make build-windows` are clean.
 
-The targets need the Go version that `go.mod` requires. CI uses the latest
-stable release. `make lint` needs [golangci-lint](https://golangci-lint.run)
+The targets need the Go version that `go.mod` requires. CI runs the tests
+with that version and with the latest stable release. `make lint` needs [golangci-lint](https://golangci-lint.run)
 v2, `make vulncheck` needs
 [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck),
 `make actionlint` needs [actionlint](https://github.com/rhysd/actionlint),
@@ -60,8 +61,8 @@ installed.
 
 - One logical change per pull request.
 - On every pull request, every push to `main` and once a week, CI runs the
-  targets `build`, `build-linux`, `test`, `tidy`, `docs-check`, `lint`,
-  `vulncheck`, `actionlint` and `integration-netopeer2`.
+  targets `build`, `build-linux`, `build-windows`, `test`, `tidy`,
+  `docs-check`, `lint`, `vulncheck`, `actionlint` and `integration-netopeer2`.
 - `make junos-schema` runs once a week, and on a pull request that changes
   `internal/cmd/junosschema`, the Makefile or its workflow.
 - `make fuzz` runs every night for five minutes per target, starting from

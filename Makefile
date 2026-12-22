@@ -29,7 +29,7 @@ JUNOS_YANG_MORE ?=
 JUNOS_YANG_MODULES := $(foreach family,$(JUNOS_FAMILIES),\
 	'/*/*/**/conf/**/$(family)-conf-system@*.yang' '/*/*/**/rpc/**/$(family)-rpc-system@*.yang')
 
-.PHONY: help build build-linux check test lint docs-check actionlint coverage fuzz tidy vulncheck fix clean \
+.PHONY: help build build-linux build-windows check test lint docs-check actionlint coverage fuzz tidy vulncheck fix clean \
 	integration-test integration-netopeer2 junos-schema
 
 ##@ General
@@ -44,6 +44,9 @@ build: ## Compile all packages, including integration tests
 build-linux: ## Cross-compile for linux (amd64 and 32-bit 386)
 	GOOS=linux GOARCH=amd64 $(GO) build ./...
 	GOOS=linux GOARCH=386 $(GO) build ./...
+
+build-windows: ## Compile all packages and tests for Windows
+	GOOS=windows $(GO) vet ./...
 
 ##@ Quality
 check: build test lint docs-check ## Run the build, unit tests, linter, and documentation checks
