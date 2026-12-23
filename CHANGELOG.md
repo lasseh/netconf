@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## v0.1.4 - 2026-12-23
+
 ### Changed
 
 - `Change.Apply` fails with `ErrCommitPending` while somebody's confirmed
