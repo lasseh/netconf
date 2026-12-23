@@ -121,8 +121,9 @@ waits for the receive loop to end.
 1. Check the fields.
 2. Reserve the candidate with `rpc.Lock`, or a private copy with
    `junos.OpenConfiguration`.
-3. Load the configuration and compare with `junos.CompareRollback`. An
-   empty diff ends the change.
+3. Load the configuration and compare with `junos.CompareRollback`. Read
+   the commit history, and end the change while a confirmed commit is
+   pending. An empty diff ends the change too.
 4. Call `Review`, if set.
 5. Commit, or in a dry run send a commit check and stop.
 6. With `Confirm`, call `Verify` if set, then confirm. With `Revert` and a

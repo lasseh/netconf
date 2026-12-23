@@ -96,7 +96,10 @@ func (rpc Get) MarshalXML(e *xml.Encoder, _ xml.StartElement) error {
 }
 
 // Exec issues the operation on session and returns the content of the
-// reply's <data> element.
+// reply's <data> element, as the device wrote it.  A namespace prefix that is
+// declared outside <data> is not declared in there.  To decode content with
+// such a prefix, take the element from Session.ExecReply with Reply.Element,
+// and use Element.Decode.
 func (rpc Get) Exec(ctx context.Context, session *netconf.Session) ([]byte, error) {
 	return data(ctx, session, rpc, "get")
 }

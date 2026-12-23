@@ -75,7 +75,7 @@ type RPCReply struct {
 	MessageID string `xml:"message-id,attr"`
 
 	// Additional attributes on the <rpc-reply>.
-	Attributes []xml.Attr `xml:",attr"`
+	Attributes []xml.Attr `xml:",any,attr"`
 }
 
 // ErrSeverity represents the error-severity of a NETCONF RPC error.  The

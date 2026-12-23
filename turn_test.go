@@ -580,3 +580,95 @@ func TestCloseWaitsItsTurn(t *testing.T) {
 		be.False(t, more)
 	})
 }
+
+// A context that ends once the operation is on its way through the session,
+// here with the trace told of it, is seen before the request goes out.
+func TestNothingSentAfterTheContext(t *testing.T) {
+	for _, hello := range []string{wireHello, wireHelloJunos11} {
+		var cancel context.CancelFunc
+		sess, dev := turnSession(t, hello, WithTrace(&Trace{OperationStart: func(OperationInfo) { cancel() }}))
+		// which of the cases that are ready is taken is a draw
+		for range 50 {
+			var ctx context.Context
+			ctx, cancel = context.WithCancel(context.Background())
+			_, err := sess.ExecReply(ctx, "<commit/>")
+			be.True(t, errors.Is(err, context.Canceled))
+		}
+		// nothing went out, and neither turn nor slot is left taken
+		cancel = func() {}
+		done := ask(testCtx(t), sess, "<after/>")
+		req := dev.next(t)
+		be.In(t, "<after/>", req)
+		dev.answer(t, req)
+		be.NilErr(t, <-done)
+	}
+}
+
+// slowEnd is a transport that takes a moment to close.
+type slowEnd struct{ *netconftest.Wire }
+
+func (s slowEnd) Close() error {
+	time.Sleep(20 * time.Millisecond)
+	return s.Wire.Close()
+}
+
+// An answer that ends the session does not hand on the turn: the operation
+// that waits for it must fail unsent.
+func TestTurnAfterAnAnswerThatEndsTheSession(t *testing.T) {
+	wire, dev := turnWire(t, wireHelloJunos11)
+	sess, err := Open(context.Background(), slowEnd{wire}, WithLogger(slog.New(slog.DiscardHandler)))
+	be.NilErr(t, err)
+
+	first := ask(testCtx(t), sess, "<first/>")
+	req := dev.next(t)
+	second := ask(testCtx(t), sess, "<commit/>")
+	dev.nothing(t)
+	deep := strings.Repeat("<a>", 20000) + strings.Repeat("</a>", 20000)
+	go func() { _ = dev.Send(netconftest.Reply(netconftest.ExtractMessageID(req), deep)) }()
+
+	be.True(t, errors.Is(<-first, ErrMessageShape))
+	be.True(t, errors.Is(<-second, ErrClosed))
+	for req := range dev.requests {
+		t.Fatalf("sent on a session that was over: %s", req)
+	}
+}
+
+// lateWrites reports a message as written once the session is over.
+type lateWrites struct {
+	*netconftest.Wire
+	over atomic.Pointer[Session]
+}
+
+func (l *lateWrites) MsgWriter() (io.WriteCloser, error) {
+	w, err := l.Wire.MsgWriter()
+	if sess := l.over.Load(); err == nil && sess != nil {
+		w = lateWriter{w, sess}
+	}
+	return w, err
+}
+
+type lateWriter struct {
+	io.WriteCloser
+	over *Session
+}
+
+func (w lateWriter) Close() error {
+	err := w.WriteCloser.Close()
+	<-w.over.Done()
+	return err
+}
+
+// An answer that came before the session ended is the result of the
+// operation, also when its write has not returned yet.
+func TestAnswerBeforeTheEndOfTheSession(t *testing.T) {
+	wire, dev := turnWire(t, wireHello)
+	tr := &lateWrites{Wire: wire}
+	sess, err := Open(context.Background(), tr, WithLogger(slog.New(slog.DiscardHandler)))
+	be.NilErr(t, err)
+	tr.over.Store(sess)
+
+	done := ask(testCtx(t), sess, "<commit/>")
+	dev.answer(t, dev.next(t))
+	dev.Hangup()
+	be.NilErr(t, <-done)
+}

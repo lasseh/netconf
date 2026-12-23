@@ -180,3 +180,13 @@ func TestDialAddressWithoutAPort(t *testing.T) {
 	_, err = Dial(t.Context(), "unix", path, &tls.Config{MinVersion: tls.VersionTLS12})
 	be.True(t, err != nil)
 }
+
+// Without a config a server is held to the roots of the system.
+func TestDialWithoutConfigVerifies(t *testing.T) {
+	srv := newTestServer(t)
+	srv.Serve(func(net.Conn) error { return nil })
+
+	_, err := Dial(t.Context(), "tcp", srv.Addr(), nil)
+	var unverified *tls.CertificateVerificationError
+	be.True(t, errors.As(err, &unverified))
+}

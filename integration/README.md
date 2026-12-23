@@ -7,8 +7,8 @@ device or run it against netopeer2 in Docker.
 By default the tests only read, apart from commit checks, which commit
 nothing. Junos 26.2 on vJunos-router takes a commit check from any session
 as the confirmation of a pending confirmed commit, see
-[Change safety](../docs/junos.md#change-safety), so the tests send none
-while one is pending. Tests that load or commit run only when
+[Change safety](../docs/junos.md#change-safety), so the tests neither check
+nor commit while one is pending. Tests that load or commit run only when
 `NETCONF_DUT_CHANGE_DRYRUN` or `NETCONF_DUT_CHANGE_COMMIT` is set.
 
 The `integration` build tag keeps the tests out of `make test`, and every
@@ -48,7 +48,7 @@ make integration-test TESTFLAGS=-run=TestJunosCommitCheck
 | `NETCONF_DUT_SSHCOMMAND` | Start NETCONF with this command through `ncssh.WithCommand` instead of the `netconf` subsystem. On Junos use `xml-mode netconf need-trailer` with `NETCONF_DUT_SSHPORT=22`. With `need-trailer` in the command the sessions offer only `base:1.0`. |
 | `NETCONF_DUT_SSHCONFIG` | Resolve the host through this SSH config file. An empty value selects `~/.ssh/config`. |
 | `NETCONF_DUT_COMMAND` | Run every session over this command, see [Running over system OpenSSH](#running-over-system-openssh). |
-| `NETCONF_DUT_FLAVOR` | `junos` or `netopeer2` adds the tests of that flavor, see [What runs](#what-runs). Any other value, such as `eos` or `confd` in the compose files, runs only the tests for every device. |
+| `NETCONF_DUT_FLAVOR` | `junos` or `netopeer2` adds the tests of that flavor, see [What runs](#what-runs). With `netopeer2`, a missing capability fails a test that needs it, instead of skipping it. Any other value runs only the tests for every device. |
 | `NETCONF_DUT_CHANGE_DRYRUN` | Set to anything to also run the tests that load configuration and commit nothing. |
 | `NETCONF_DUT_CHANGE_COMMIT` | Set to anything to also run the tests that commit. Only for a device where that is allowed, see [The probe group and the commit history](#the-probe-group-and-the-commit-history). |
 | `NETCONF_DUT_TRACE` | Set to anything to log every message, see [Tracing](#tracing). |
@@ -244,9 +244,10 @@ With `NETCONF_DUT_CHANGE_DRYRUN` and the `junos` flavor:
 `NETCONF_DUT_CHANGE_COMMIT`, the `junos` or `netopeer2` flavor, and a
 device that advertises `:candidate`. It locks the shared candidate, edits
 it with `<edit-config>`, validates it where the device advertises
-`:validate`, and discards the edit. On Junos it skips while a confirmed
-commit is pending, because the suite treats `<validate>` there as a commit
-check.
+`:validate`, and discards the edit. It skips while somebody else holds the
+lock or has uncommitted changes in the candidate. On Junos it also skips
+while a confirmed commit is pending, because the suite treats `<validate>`
+there as a commit check.
 
 ### Commit gate
 
@@ -285,8 +286,9 @@ With `NETCONF_DUT_CHANGE_COMMIT` and the `junos` flavor:
   is committed.
 - `TestJunosStandardConfirmedCommit` makes a confirmed commit with
   `rpc.Commit` and ends its session, and another session confirms it with
-  a commit check. Meanwhile a `junos.Change` dry run on the other session
-  has to fail with `junos.ErrCommitPending` and send no commit check.
+  a commit check. Meanwhile a `junos.Change` on the other session, as a dry
+  run and to commit, has to fail with `junos.ErrCommitPending` and leave the
+  commit pending.
   Without `:confirmed-commit:1.1`, `<cancel-commit>` has to fail with
   `junos.ErrUnsupported`, from `rpc.CancelCommit` and as
   `<cancel-commit/>`.
@@ -330,24 +332,3 @@ The image is the newest Alpine with libyang, libnetconf2, sysrepo and
 netopeer2 built from the latest release on their `master` branches.
 Nothing is pinned, so every build needs Docker Hub and GitHub. Access
 control is off in the image so that the tests can write.
-
-The other compose files under `integration/compose/` need vendor images
-that are not publicly available. CI does not run them, and
-[What is verified against Junos](../docs/junos-verified.md) records no
-result from them. Set the image variable that the compose file reads, and
-run compose directly:
-
-```bash
-CSRX_IMAGE=csrx:20.3R1.8 docker compose -f integration/compose/csrx.yml up --build --abort-on-container-exit --exit-code-from runner
-CEOS_IMAGE=ceos64-lab:4.28.3M docker compose -f integration/compose/ceos.yml up --build --abort-on-container-exit --exit-code-from runner
-CONFD_IMAGE=confd-basic:7.8 docker compose -f integration/compose/confd.yml up --build --abort-on-container-exit --exit-code-from runner
-```
-
-- For Juniper cSRX, download the image from the Juniper support site, then
-  run `docker image load -i <file>`.
-- For Arista cEOS-lab, download the image from arista.com, then run
-  `docker import <file> ceos64-lab:<version>`.
-- For ConfD basic, download `confd-basic-7.8.3.linux.x86_64.zip` from Cisco
-  DevNet into `integration/docker/`, then run
-  `docker build -f integration/docker/Dockerfile.confd integration/docker -t confd-basic:7.8`.
-  For another release, change the file names in `Dockerfile.confd`.

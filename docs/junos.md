@@ -196,6 +196,8 @@ case errors.Is(err, junos.ErrNotConfirmed):
 	return fmt.Errorf("in effect until Junos goes back, check that it does: %w", err)
 case errors.Is(err, junos.ErrCommitUnknown):
 	return fmt.Errorf("commit outcome unknown, ask the device and do not apply again: %w", err)
+case result.Reverted: // with Revert set
+	return fmt.Errorf("was in effect, and taken back: %w", err)
 case err != nil && result.Committed:
 	return fmt.Errorf("committed, but the candidate was not released: %w", err)
 case err != nil:
@@ -203,6 +205,9 @@ case err != nil:
 }
 fmt.Println(result.Diff) // empty when the load changed nothing; then nothing was committed
 ```
+
+`junos.ErrCommitPending` is among the errors of the last case: somebody's
+confirmed commit waits for its confirmation, so try again later.
 
 With `junos.LoadPatch`, an empty `Diff` can mean that Junos 26.2 read no
 patch, see
@@ -217,9 +222,9 @@ patch, see
 | `Review` | Your function, given a non-empty diff before the commit. An error from it ends the change |
 | `Confirm` | Commit as a confirmed commit, and confirm after `Verify`. Rounded up to whole minutes, at most 65535 minutes |
 | `Verify` | Your function, run while the confirmed commit is in effect. An error or the end of its context leaves the commit unconfirmed |
-| `Revert` | When `Verify` fails, take the change back at once: commit the configuration from before it under the same lock, instead of waiting for Junos to go back. Nothing is sent once the time to confirm is up. `ChangeResult.Reverted` says that it did. Needs `Verify` |
+| `Revert` | When `Verify` fails, take the change back at once: commit the configuration from before it under the same lock, instead of waiting for Junos to go back. The end of the context does not stop it, and nothing is sent once the time to confirm is up. `ChangeResult.Reverted` says that it did. Needs `Verify` |
 | `Comment` | Recorded with the commit. Junos 26.2 refuses a comment over 512 bytes in UTF-8 |
-| `Synchronize` | Commit on both routing engines. [Not verified](junos-verified.md#not-verified-on-a-device) on a device with two routing engines |
+| `Synchronize` | Commit on both routing engines, and check on both in a dry run. [Not verified](junos-verified.md#not-verified-on-a-device) on a device with two routing engines |
 | `Full` | Have every process read the whole configuration again, like `commit full` |
 
 `Apply` refuses a `Change` before it sends anything when `Config` is
@@ -255,14 +260,18 @@ as that literal. See
   `Apply` counts from when it sends the commit, which can take a minute on
   a large configuration, and gives up before Junos does, failing with
   `junos.ErrNotConfirmed`.
+- Junos 26.2 takes a commit or a commit check from any session as the
+  confirmation of a pending confirmed commit. So `Apply` reads the commit
+  history after the compare, and while a confirmed commit is pending it
+  fails with `junos.ErrCommitPending`, which names who made it. It commits
+  and checks nothing, and the result still has the diff. That goes for a
+  dry run, and for a load that changed nothing: the device may be about to
+  go back to a configuration without it. With `Private`, a confirmed commit
+  that somebody makes after that read is confirmed all the same, so
+  coordinate changes on the device.
+- `Apply` needs a login class that may read the commit history.
 - A dry run is not read-only. It loads, and with a non-empty diff it sends
-  a commit check, which Junos 26.2 treats as the confirmation of a pending
-  confirmed commit from any session. So `Apply` reads the commit history
-  first, and while a confirmed commit is pending it fails with
-  `junos.ErrCommitPending`, which names who made it, and sends no check.
-  The result still has the diff. A confirmed commit made between that read
-  and the check is confirmed all the same, so coordinate changes on the
-  device.
+  a commit check.
 - After `junos.ErrNotConfirmed`, the change stays in effect until Junos
   goes back, which can be well after the time to confirm is up, so check
   the device first. After `junos.ErrCommitUnknown`, see
@@ -331,6 +340,8 @@ switch {
 case !found:
 	// nothing is known: the commit may still be running, or may have
 	// dropped out of the history; ask again
+case strings.HasPrefix(commit.Comment, "taken back: "):
+	// the commit of Revert: the change was in effect and no longer is
 case commit.Pending:
 	// in effect, and Junos goes back unless it is confirmed in time
 	if err := healthy(rctx); err != nil {

@@ -5,6 +5,92 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- `Change.Apply` fails with `ErrCommitPending` while somebody's confirmed
+  commit waits for its confirmation. Only a dry run did. Junos takes any
+  commit for the confirmation, so a change made the pending commit
+  permanent, one that its own `Verify` had turned down included, and
+  reported success. That goes for a change that finds nothing to commit as
+  well, since the device may be about to go back. `Apply` reads the commit
+  history once more for it, after the compare and before `Review`, so the
+  login class has to permit that. The text of `ErrCommitPending` names the
+  commit next to the commit check.
+- `Change.Revert` takes the change back also when the context of `Apply` has
+  ended, as it has when `Verify` ran out of time. The change stayed in effect
+  until Junos went back by itself. `Apply` can so return later than its context
+  ends, and not after the time to confirm.
+- A dry run of a `Change` with `Synchronize` has Junos check on both routing
+  engines. It checked on one. Not verified on a device with two.
+- `transporttest.Run` also has a transport write while a reader is open, skip
+  the rest of a message in chunked framing, and block a write to a silent peer
+  before it closes the transport under it.
+- `golang.org/x/crypto` is v0.62.0. It has no DSA any more, refuses a
+  certificate that names no principal, and offers its key exchanges in
+  another order. An old device that has only a DSA host key cannot be
+  reached.
+- The callback of `ncssh.WithHostKeyCallback` runs at a rekey only when the
+  device presents another key than the accepted one. That is how
+  `x/crypto/ssh` calls it since v0.60. It ran at every rekey.
+
+### Fixed
+
+- A write on a `transport/ssh` transport that is being closed fails. A reader
+  that the close had woken could still write for a moment, into nothing.
+- An override or update of `junos.LoadConfiguration` and `Change`, and an
+  `rpc.EditConfig` with `default-operation` replace, are refused before they
+  are sent when they hold nothing but comments, an XML declaration or a byte
+  order mark, and when they are a value that encodes to nothing or to an empty
+  element, such as an empty slice. Such a request empties the candidate. Only
+  empty text and one empty element in a text were refused.
+- `rpc.CopyConfig` and `rpc.Validate` refuse a `Config` with a nil payload.
+  The copy asked for an empty target. `Config{Payload: ""}` still says so.
+- A configuration or filter given as XML text goes out without a byte order
+  mark and an XML declaration in front, which are not allowed inside the
+  request, so a file that has them can be sent as it is.
+- `rpc.EditConfig` takes a `*Config`, a `*URL` and a `netconf.RawXML` for what
+  they hold. It sent them wrapped in an element named after the Go type.
+- An operation whose context ends before its request is written is not sent. A
+  commit could go out after its caller had been told that the context was over.
+- An operation that waits for its turn behind an answer that ends the session,
+  such as one with `ErrMessageShape`, fails with `ErrClosed` and is not sent.
+- An operation whose answer arrived just before the session ended returns that
+  answer. It could fail with `ErrClosed`.
+- `RPCReply.Attributes` has the attributes of a reply. It was always empty.
+- Appending to `Element.Raw` or `Element.Inner` no longer writes over the reply
+  behind it.
+- `ncssh.DialHost` offers a key that is both in a key file and in the agent
+  once. A device that hangs up after a few keys could do so before the right
+  one.
+- A dial whose context ends as it succeeds leaves no goroutines behind.
+- With a `@cert-authority` in the known hosts, `ncssh.DialHost` asks the device
+  for a certificate of any type, and not only of the type of the authority's
+  key. With a plain key on file it asks for no certificate, so a device that
+  has both presents the key it is known by. Both failed the dial.
+- `Change.Revert` works with a comment that is near 512 bytes and holds bytes
+  that are no UTF-8. The commit that takes the change back was refused before
+  it was sent, over its own comment.
+- `Change.Apply` with a context that is over sends nothing. It sent an unlock,
+  or closed the private copy, which gave back what the caller held on the
+  session.
+- `docs/junos.md` and `FindCommit` say that the newest commit with the token of
+  a change can be the one that took it back. The recipe took such a change for
+  one in effect.
+- A `transport.Framer` whose message could not be read to its end, over a bad
+  chunk size for one, fails every later `MsgReader` with that error. The next
+  reader could begin in the middle of the stream and take what it found there
+  for a message. A session ends at the first error and never read on.
+- `Framer.DebugCapture` goes on without a writer that fails. A full disk
+  under the capture ended the session.
+- `ncssh.WithKeepalive` no longer gives up on a device that answers every
+  request, but later than one interval. It counts the intervals without an
+  answer to the request that waits, and sends no other in the meantime. A dead
+  device is given up on as fast as before.
+- A dial with no way to log in names the key files that it found and could not
+  use, such as one with a passphrase and no agent.
+- `junos.Text` reads a reply with a warning in it. It failed over the
+  `<rpc-error>`, which is in `Reply.Warnings`.
+
 ## v0.1.3 - 2026-11-09
 
 ### Added

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/carlmjohnson/be"
@@ -39,6 +40,26 @@ func (r *recorder) check(hostname string, _ net.Addr, key ssh.PublicKey) error {
 		return nil
 	}
 	return r.err
+}
+
+// changingKey is a host key that becomes another one, as on a device that got a
+// new key while a session is up.
+type changingKey struct {
+	first, then ssh.Signer
+	changed     atomic.Bool
+}
+
+func (k *changingKey) now() ssh.Signer {
+	if k.changed.Load() {
+		return k.then
+	}
+	return k.first
+}
+
+func (k *changingKey) PublicKey() ssh.PublicKey { return k.now().PublicKey() }
+
+func (k *changingKey) Sign(rand io.Reader, data []byte) (*ssh.Signature, error) {
+	return k.now().Sign(rand, data)
 }
 
 // A program that keeps the host keys of its devices itself, in a database
@@ -89,11 +110,15 @@ func TestDialHost_HostKeyCallback(t *testing.T) {
 		be.False(t, errors.Is(err, ErrAuth))
 	})
 
-	// The callback is asked again at a rekey, and its error there ends the
-	// session: what reading from the transport fails with wraps it.
+	// The callback is asked again at a rekey with another key, and its error
+	// there ends the session: what reading from the transport fails with
+	// wraps it.
 	t.Run("the callback refuses at a rekey", func(t *testing.T) {
 		noHome(t)
 		srv := newTestServer(t)
+		hostKey := &changingKey{first: newSigner(t), then: newSigner(t)}
+		srv.config = &ssh.ServerConfig{NoClientAuth: true}
+		srv.config.AddHostKey(hostKey)
 		srv.Serve(greet)
 		host, port := hostPort(t, srv.Addr())
 		rec := recorder{accepts: 1, err: &notTrustedError{fingerprint: "SHA256:rekey"}}
@@ -104,6 +129,7 @@ func TestDialHost_HostKeyCallback(t *testing.T) {
 		be.NilErr(t, err)
 		defer func() { _ = tr.Close() }()
 		readGreeting(t, tr)
+		hostKey.changed.Store(true)
 
 		// what goes past the threshold has the client start a key exchange
 		within(t, "the write", func() {
@@ -126,7 +152,8 @@ func TestDialHost_HostKeyCallback(t *testing.T) {
 		be.Equal(t, "SHA256:rekey", refused.fingerprint)
 		be.Equal(t, 2, len(rec.keys))
 		be.Equal(t, rec.hosts[0], rec.hosts[1])
-		be.Equal(t, string(rec.keys[0].Marshal()), string(rec.keys[1].Marshal()))
+		be.Equal(t, string(hostKey.first.PublicKey().Marshal()), string(rec.keys[0].Marshal()))
+		be.Equal(t, string(hostKey.then.PublicKey().Marshal()), string(rec.keys[1].Marshal()))
 	})
 
 	// a known_hosts file that says otherwise has no say

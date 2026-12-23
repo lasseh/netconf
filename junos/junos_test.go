@@ -610,3 +610,17 @@ func TestTextNotASCII(t *testing.T) {
 		be.In(t, "error: device ø not found", err.Error())
 	})
 }
+
+// A warning next to the text of a reply is in Reply.Warnings, and does not
+// stand in for the output.
+func TestText_Warning(t *testing.T) {
+	const warning = `<rpc-error><error-type>application</error-type><error-tag>operation-failed</error-tag>` +
+		`<error-severity>warning</error-severity><error-message>statement has no effect</error-message></rpc-error>`
+	sess, _ := session(t, warning)
+	reply, err := sess.ExecReply(context.Background(), "<request/>")
+	be.NilErr(t, err)
+	be.Equal(t, 1, len(reply.Warnings))
+	text, err := junos.Text(reply)
+	be.NilErr(t, err)
+	be.Equal(t, "", text)
+}

@@ -363,7 +363,7 @@ func (s *Session) ClientCaps() *CapabilitySet {
 }
 
 // ServerCaps will return the capabilities returned by the server in
-// it's hello message.
+// its hello message.
 func (s *Session) ServerCaps() *CapabilitySet {
 	return &s.serverCaps
 }
@@ -527,6 +527,13 @@ func (s *Session) send(ctx context.Context, req *pendingReply, payload []byte) e
 		s.endTurn()
 		return ctx.Err()
 	}
+	// The turn, the slot and the end of the context may all have been there,
+	// and the draw among them must not send for a caller that has gone.
+	if err := ctx.Err(); err != nil {
+		<-s.sendSem
+		s.endTurn()
+		return err
+	}
 
 	// From here on the server may answer, even if we stop waiting.  The turn
 	// stays taken until it has, whoever waits for the answer.
@@ -562,7 +569,8 @@ func (s *Session) send(ctx context.Context, req *pendingReply, payload []byte) e
 	case err := <-result:
 		return err
 	case <-s.done:
-		return s.closedErr()
+		// The answer may have come before the end: do looks for it.
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -825,7 +833,8 @@ func (s *Session) Exec(ctx context.Context, op, reply any) error {
 // did not acknowledge it before the context fired, or the transport did not
 // close, which Close gives a moment behind the context.  Close is safe to call
 // more than once and on a session that has already ended; only the first
-// call can return an error.
+// call can return an error.  A call while another is under way waits for that
+// one, for as long as the context of the other allows.
 //
 // Operations started after Close has been called fail with ErrClosed.
 func (s *Session) Close(ctx context.Context) error {

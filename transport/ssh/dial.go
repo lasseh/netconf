@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/user"
@@ -282,10 +283,12 @@ func WithHostKey(keys ...ssh.PublicKey) DialOption {
 // nil to accept it.  An error of fn fails the dial before the login, and the
 // dial's error wraps it, so errors.As finds it again.
 //
-// fn is called again at every later key exchange of the session: a rekey
-// that x/crypto/ssh starts, after 64 GiB of traffic with an AES cipher and
-// 1 GiB with any other unless RekeyThreshold says otherwise, or one that the
-// device asks for at any time.  An error there ends the session: what
+// fn is called again when the device presents another key than the one fn
+// accepted, at a later key exchange of the session: a rekey that x/crypto/ssh
+// starts, after 64 GiB of traffic with an AES cipher and 1 GiB with any other
+// unless RekeyThreshold says otherwise, or one that the device asks for at any
+// time.  With the same key fn is not asked, so a key that is taken off the
+// record holds until the session ends.  An error there ends the session: what
 // reading from and writing to the transport fail with then wraps it, and so
 // does the error the session ends with.  So fn must not depend on the
 // context of the dial, which may be over by then.
@@ -367,12 +370,18 @@ func WithCommand(command string) DialOption {
 // WithClientConfig lets fn adjust the ssh.ClientConfig DialHost built, right
 // before connecting.  Use it for settings DialHost has no option for, such
 // as the key exchange, cipher and host key algorithms an old device needs.
+//
+// What fn sets wins, but DialHost sets up a host key check and a login before
+// it calls fn, and fails when it finds nothing for one of them, such as no
+// known_hosts file.  So with a HostKeyCallback set by fn give
+// WithInsecureIgnoreHostKey as well, and with an Auth WithPassword("").
 func WithClientConfig(fn func(*ssh.ClientConfig)) DialOption {
 	return dialOptionFunc(func(cfg *dialConfig) { cfg.tweak = fn })
 }
 
-// WithKeepalive sends an SSH keepalive request every interval and closes the
-// transport after maxMissed consecutive requests went unanswered, so a
+// WithKeepalive sends an SSH keepalive request every interval, unless one is
+// still waiting for its answer, and closes the transport when the answer has
+// not come after maxMissed intervals, so a
 // silently dead peer surfaces as a closed session instead of RPCs that hang
 // until their context expires.  maxMissed below 1 is treated as 1.
 //
@@ -667,7 +676,7 @@ func (cfg *dialConfig) hostKeyCheck(clientConfig *ssh.ClientConfig, addr string)
 		for _, key := range given {
 			types = append(types, key.Type())
 		}
-		clientConfig.HostKeyAlgorithms = hostKeyAlgorithms(types, false)
+		clientConfig.HostKeyAlgorithms = hostKeyAlgorithms(types)
 		return nil
 	}
 	if cfg.insecure {
@@ -769,26 +778,55 @@ func (probeKey) Marshal() []byte                     { return []byte("netconf-pr
 func (probeKey) Verify([]byte, *ssh.Signature) error { return errors.New("probe key") }
 
 // knownHostKeyAlgorithms returns the host key algorithms matching the keys
-// on file for addr, or nil when there are none.  Certificate variants are
-// included because an entry may be a certificate authority.
+// on file for addr, or nil, the default, when there are none.  A certificate
+// is asked for only when an authority is on file, and then of any type: the key
+// of an authority says nothing about the keys it signs.
 func knownHostKeyAlgorithms(callback ssh.HostKeyCallback, addr string) []string {
 	var keyErr *knownhosts.KeyError
 	if err := callback(addr, probeAddr(addr), probeKey{}); !errors.As(err, &keyErr) {
 		return nil
 	}
 
-	var types []string
+	var types, algos []string
+	authority := false
 	for _, known := range keyErr.Want {
-		types = append(types, known.Key.Type())
+		if isAuthority(known) {
+			authority = true
+		} else {
+			types = append(types, known.Key.Type())
+		}
 	}
-	return hostKeyAlgorithms(types, true)
+	if len(types) == 0 {
+		// The default has certificates first.  With nothing but those, a device
+		// without one would fail for want of an algorithm, and not for its key.
+		return nil
+	}
+	if authority {
+		for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+			if strings.HasSuffix(algo, "-cert-v01@openssh.com") {
+				algos = append(algos, algo)
+			}
+		}
+	}
+	return append(algos, hostKeyAlgorithms(types)...)
+}
+
+// isAuthority reports whether a known_hosts entry is that of a certificate
+// authority.  The knownhosts package does not say, so its line is read again.
+func isAuthority(known knownhosts.KnownKey) bool {
+	data, err := os.ReadFile(known.Filename)
+	if err != nil {
+		return false
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	return known.Line >= 1 && known.Line <= len(lines) &&
+		bytes.HasPrefix(bytes.TrimSpace(lines[known.Line-1]), []byte("@cert-authority"))
 }
 
 // hostKeyAlgorithms returns the host key algorithms for keys of the given
 // types, each once: for an RSA key, and for a certificate of one, the
-// rsa-sha2 signatures in front of the old one, and with certs the
-// certificate variants in front of each.
-func hostKeyAlgorithms(types []string, certs bool) []string {
+// rsa-sha2 signatures in front of the old one.
+func hostKeyAlgorithms(types []string) []string {
 	var algos []string
 	add := func(names ...string) {
 		for _, name := range names {
@@ -798,16 +836,11 @@ func hostKeyAlgorithms(types []string, certs bool) []string {
 		}
 	}
 	for _, t := range types {
-		switch {
-		case t == ssh.KeyAlgoRSA && certs:
-			add(ssh.CertAlgoRSASHA512v01, ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSAv01,
-				ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
-		case t == ssh.KeyAlgoRSA:
+		switch t {
+		case ssh.KeyAlgoRSA:
 			add(ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA)
-		case t == ssh.CertAlgoRSAv01:
+		case ssh.CertAlgoRSAv01:
 			add(ssh.CertAlgoRSASHA512v01, ssh.CertAlgoRSASHA256v01, ssh.CertAlgoRSAv01)
-		case certs:
-			add(t+"-cert-v01@openssh.com", t)
 		default:
 			add(t)
 		}
@@ -826,6 +859,8 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 	var (
 		methods    []ssh.AuthMethod
 		closeAgent = func() {}
+		// skipped is why key files that are there were of no use
+		skipped string
 	)
 
 	// Keys the caller named must work; everything else is best effort.
@@ -853,8 +888,12 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 		}
 		for _, kf := range identities {
 			// missing, or encrypted and thus expected to be in the agent
-			if signer, err := loadSigner(kf); err == nil {
+			signer, err := loadSigner(kf)
+			switch {
+			case err == nil:
 				signers = append(signers, signer)
+			case !errors.Is(err, fs.ErrNotExist):
+				skipped += "; " + err.Error()
 			}
 		}
 	}
@@ -888,7 +927,16 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 				return nil, err
 			}
 			// an agent that fails must not take the key files with it
-			all := append(slices.Clone(signers), fromAgent...)
+			all := slices.Clone(signers)
+			// A key that is in both is offered once: a device counts what it
+			// is offered, and hangs up after a few.
+			for _, key := range fromAgent {
+				if !slices.ContainsFunc(signers, func(s ssh.Signer) bool {
+					return bytes.Equal(s.PublicKey().Marshal(), key.PublicKey().Marshal())
+				}) {
+					all = append(all, key)
+				}
+			}
 			cfg.offered.keys.Store(int32(len(all))) //nolint:gosec // a handful of keys
 			return all, nil
 		}))
@@ -918,7 +966,7 @@ func (cfg *dialConfig) authMethods() ([]ssh.AuthMethod, func(), error) {
 		if cfg.namedSigners {
 			return nil, nil, errors.New("no ssh authentication method configured: WithSigner was given no signer")
 		}
-		return nil, nil, errors.New("no ssh authentication method configured")
+		return nil, nil, fmt.Errorf("no ssh authentication method configured%s", skipped)
 	}
 	return methods, closeAgent, nil
 }

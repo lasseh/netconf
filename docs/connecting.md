@@ -37,10 +37,10 @@ change its defaults:
 | `WithHostKey(keys...)` | Hold the device to one of these host keys. |
 | `WithHostKeyCallback(fn)` | Check the device's host key with `fn`, in place of the known hosts. |
 | `WithInsecureIgnoreHostKey()` | Skip the host key check of the device. |
-| `WithKeepalive(interval, maxMissed)` | Send an SSH keepalive every `interval`. After `maxMissed` misses in a row, the session ends with `ncssh.ErrKeepalive`. Off by default. |
+| `WithKeepalive(interval, maxMissed)` | Send an SSH keepalive every `interval`. With no answer for `maxMissed` intervals, the session ends with `ncssh.ErrKeepalive`. Off by default. |
 | `WithCommand(command)` | Start NETCONF with a command, not the `netconf` subsystem. |
 | `WithDialer(fn)` | Make the first connection yourself. |
-| `WithClientConfig(fn)` | Change the built `ssh.ClientConfig`, such as the algorithms of an old device. `fn` runs last, so its `HostKeyCallback`, `HostKeyAlgorithms` or `Auth` wins. |
+| `WithClientConfig(fn)` | Change the built `ssh.ClientConfig`, such as the algorithms of an old device. `fn` runs last, so its `HostKeyCallback`, `HostKeyAlgorithms` or `Auth` wins. The dial still fails before `fn` runs when it finds no known hosts or no login of its own, so give `WithInsecureIgnoreHostKey` next to a `HostKeyCallback` and `WithPassword("")` next to an `Auth`. |
 
 Paths given to `WithSSHConfig`, `WithPrivateKeyFile` and `WithKnownHosts`
 are used as written. A leading `~` is not expanded, so
@@ -69,7 +69,8 @@ for port 22 counts for the NETCONF port only when the files have nothing
 for the NETCONF port, never after a key mismatch or a revoked key.
 `DialHost` asks the device for the key types on file or given to
 `WithHostKey`, so a device with several host keys presents one that can
-match.
+match. It asks for a certificate, of any type, only when the files have a
+`@cert-authority` line for the host.
 
 A program without a `known_hosts` file can pass the device's key from its
 inventory with `ncssh.WithHostKey` instead of turning the check off:
@@ -112,11 +113,12 @@ tr, err := ncssh.DialHost(ctx, "switch1.example.net",
 
 The callback is the only check of the device. No `known_hosts` file is
 read for it, and an error it returns fails the dial before the login,
-wrapped so that `errors.As` finds it. It runs again at every later key
-exchange of the session: a rekey that `x/crypto/ssh` starts after 64 GiB
-of traffic with an AES cipher and 1 GiB with any other, or one that the
-device asks for at any time. An error there ends the session, with an
-error in `Session.Err` that wraps it. So the callback must not depend on
+wrapped so that `errors.As` finds it. It runs again when the device
+presents another key at a later key exchange of the session: a rekey that
+`x/crypto/ssh` starts after 64 GiB of traffic with an AES cipher and 1 GiB
+with any other, or one that the device asks for at any time. A rekey with
+the accepted key does not ask it again. An error there ends the session,
+with an error in `Session.Err` that wraps it. So the callback must not depend on
 the context of the dial, which may be over by then. Given with
 `WithHostKey` or `WithInsecureIgnoreHostKey`, or given nil, it fails the
 dial before it connects. `WithKnownHosts` next to it is for the jump
@@ -209,6 +211,13 @@ blocks, with any criteria after `Match host` read as more host patterns.
 Any other `Match`, such as `Match user`, fails every dial with that file,
 also from an included file, with an error that starts with
 `failed to parse ssh config`.
+
+The SSH config is read less exactly than OpenSSH reads it. Separate the
+patterns of a `Host` line with spaces, not tabs, write no quotes around
+them, and none with a comma after `Match host`: such a pattern matches no
+host, and the block is passed over without an error. A `?` at the end of a
+pattern also matches no character, so `sw?` takes `sw` too. A space or a
+comment behind the path of an `Include` fails the dial.
 
 `/etc/ssh/ssh_config` is not read, and every other directive is ignored,
 including these:

@@ -16,6 +16,9 @@ import (
 // operations on the same session.  The context is cancelled when the session
 // ends.  While a handler runs, later notifications wait in a queue, see
 // WithNotifQueue.
+//
+// A handler that closes the session needs another context for that: Close
+// cancels this one before it says goodbye to the device.
 type NotifHandler func(ctx context.Context, msg *Message)
 
 // ErrNoNotifHandler is what subscribing to notifications fails with on a

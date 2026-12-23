@@ -17,24 +17,10 @@ const (
 	CapNetConf11 = baseCap + ":1.1"
 )
 
-// DefaultCapabilities are the capabilities sent by the client during the hello
-// exchange by the server.
+// DefaultCapabilities are the capabilities the client names in its hello.
 var DefaultCapabilities = []string{
 	CapNetConf10,
 	CapNetConf11,
-	// XXX: these seems like server capabilities and i don't see why
-	// a client would need to send them
-	// "urn:ietf:params:netconf:capability:writable-running:1.0",
-	// "urn:ietf:params:netconf:capability:candidate:1.0",
-	// "urn:ietf:params:netconf:capability:confirmed-commit:1.0",
-	// "urn:ietf:params:netconf:capability:rollback-on-error:1.0",
-	// "urn:ietf:params:netconf:capability:startup:1.0",
-	// "urn:ietf:params:netconf:capability:url:1.0?scheme=http,ftp,file,https,sftp",
-	// "urn:ietf:params:netconf:capability:validate:1.0",
-	// "urn:ietf:params:netconf:capability:xpath:1.0",
-	// "urn:ietf:params:netconf:capability:notification:1.0",
-	// "urn:ietf:params:netconf:capability:interleave:1.0",
-	// "urn:ietf:params:netconf:capability:with-defaults:1.0",
 }
 
 // expandCapability adds the standard capability prefix,

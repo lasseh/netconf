@@ -509,3 +509,15 @@ func BenchmarkElementDecodeNamespaces(b *testing.B) {
 		})
 	}
 }
+
+// What an Element holds is part of the reply.  Appending to it must not write
+// into the rest of that.
+func TestElementAppend(t *testing.T) {
+	const body = `<a>one</a><b>two</b>`
+	reply := &Reply{Raw: []byte(body)}
+	el, err := reply.Element("a")
+	be.NilErr(t, err)
+	_ = append(el.Inner, "xxxxxx"...)
+	_ = append(el.Raw, "xxxxxx"...)
+	be.Equal(t, body, string(reply.Raw))
+}

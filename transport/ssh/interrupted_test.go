@@ -2,10 +2,12 @@ package ssh
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
+	"runtime/pprof"
 	"strings"
 	"sync"
 	"testing"
@@ -212,7 +214,7 @@ func TestKeepalive_EndsSessionWithCause(t *testing.T) {
 
 	recvWithin(t, session.Done(), "the keepalive to end the session")
 	be.True(t, errors.Is(session.Err(), ErrKeepalive))
-	be.In(t, "ssh keepalive gave up on the device: 3 probes in a row went unanswered for 20ms each", session.Err().Error())
+	be.In(t, "ssh keepalive gave up on the device: no answer to a probe for 3 intervals of 20ms", session.Err().Error())
 
 	// and so does every operation after that
 	_, err = session.ExecReply(t.Context(), "<get/>")
@@ -310,4 +312,35 @@ func TestKeepalive_NotNamedAfterClose(t *testing.T) {
 	}
 	be.Nonzero(t, err)
 	be.False(t, errors.Is(err, ErrKeepalive))
+}
+
+// A context that ends just as the dial is done leaves nothing of the
+// transport behind.  Which comes first is a race, so there are many dials.
+func TestDial_InterruptedAtTheEnd(t *testing.T) {
+	left := func() int {
+		var stacks bytes.Buffer
+		be.NilErr(t, pprof.Lookup("goroutine").WriteTo(&stacks, 2))
+		return strings.Count(stacks.String(), "ssh.newTransport.func")
+	}
+	before := left()
+	for i := range 100 {
+		srv := newTestServer(t)
+		srv.SubsystemAnswered = make(chan struct{})
+		srv.Serve(greet)
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			<-srv.SubsystemAnswered
+			time.Sleep(time.Duration(i%60) * 3 * time.Microsecond)
+			cancel()
+		}()
+		if tr, err := Dial(ctx, "tcp", srv.Addr(), &ssh.ClientConfig{HostKeyCallback: ssh.InsecureIgnoreHostKey()}); err == nil {
+			_ = tr.Close()
+		}
+		cancel()
+	}
+	for end := time.Now().Add(5 * time.Second); left() > before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d goroutines of transports that nobody has are left", left()-before)
+		}
+	}
 }

@@ -1,6 +1,7 @@
 package xmlutil
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"strings"
 	"testing"
@@ -9,6 +10,11 @@ import (
 )
 
 func TestIsEmpty(t *testing.T) {
+	type bytesType []byte
+	type element struct {
+		XMLName xml.Name `xml:"configuration"`
+		Name    string   `xml:"name,omitempty"`
+	}
 	var noBytes []byte
 	var noStruct *struct{}
 
@@ -27,13 +33,23 @@ func TestIsEmpty(t *testing.T) {
 		{"an empty element, written out", "<configuration></configuration>", true},
 		{"an empty element with white space", " <configuration>\n</configuration>\n", true},
 		{"an empty element in a namespace", `<configuration xmlns="urn:x"/>`, true},
+		{"a comment", "<!-- nothing to see -->", true},
+		{"an XML declaration", `<?xml version="1.0"?>`, true},
+		{"a byte order mark", "\uFEFF", true},
+		{"an empty element in a file", "\uFEFF<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- none -->\n<configuration/>\n", true},
+		{"no bytes of another type", bytesType(nil), true},
+		{"an empty slice", []element{}, true},
+		{"a slice of a nil pointer", []*element{nil}, true},
+		{"a value with nothing in it", element{}, true},
+		{"a value with something in it", element{Name: "x"}, false},
+		{"bytes of another type", bytesType("<a>text</a>"), false},
 		{"an element with something in it", "<configuration><system/></configuration>", false},
 		{"an element with text in it", "<a>text</a>", false},
 		{"two elements", "<a/><b/>", false},
 		{"text format", "system { host-name router1; }", false},
 		{"set commands", "set system host-name router1", false},
-		{"a value of another type", struct{}{}, false},
-		{"a pointer to something", &struct{}{}, false},
+		{"a value that cannot be encoded", struct{}{}, false},
+		{"a pointer to one", &struct{}{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			be.Equal(t, tc.want, IsEmpty(tc.payload))
@@ -72,6 +88,12 @@ func TestEncodePayload(t *testing.T) {
 		"string": {`<a/>`, `<wrap><a/></wrap>`},
 		"bytes":  {[]byte(`<b/>`), `<wrap><b/></wrap>`},
 		"struct": {item{Name: "x"}, `<wrap><item><name>x</name></item></wrap>`},
+		// a named type of bytes, like netconf.RawXML, is literal too
+		"raw":  {json.RawMessage(`<c/>`), `<wrap><c/></wrap>`},
+		"file": {"\uFEFF<?xml version=\"1.0\" encoding='utf-8'?>\n<a/>", "<wrap>\n<a/></wrap>"},
+		"other encoding": {`<?xml version="1.0" encoding="ISO-8859-1"?><a/>`,
+			`<wrap><?xml version="1.0" encoding="ISO-8859-1"?><a/></wrap>`},
+		"other instruction": {`<?xml-stylesheet href="x"?><a/>`, `<wrap><?xml-stylesheet href="x"?><a/></wrap>`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var sb strings.Builder

@@ -14,9 +14,6 @@
 *.pem
 *.key
 
-# The ConfD download for the integration suite, see integration/README.md
-confd-basic*.zip
-
 # The modules of Juniper that `make junos-schema` fetches
 /.juniper-yang/
 

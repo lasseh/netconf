@@ -95,6 +95,24 @@ func Run(t *testing.T, newPair func(t *testing.T) (transport.Transport, Peer)) {
 		be.NilErr(t, r2.Close())
 	})
 
+	t.Run("write while reading", func(t *testing.T) {
+		tr, peer := newPair(t)
+
+		// A session has a reader open nearly all the time.  It must be able
+		// to write next to it.
+		peer.Send("<incoming/>")
+		r, err := tr.MsgReader()
+		be.NilErr(t, err)
+
+		w, err := tr.MsgWriter()
+		be.NilErr(t, err)
+		writeString(t, w, "<outgoing/>")
+		be.Equal(t, "<outgoing/>", closeWriterRecv(t, w, peer))
+
+		be.Equal(t, "<incoming/>", readAll(t, r))
+		be.NilErr(t, r.Close())
+	})
+
 	t.Run("stream busy reader", func(t *testing.T) {
 		tr, peer := newPair(t)
 
@@ -248,8 +266,13 @@ func Run(t *testing.T, newPair func(t *testing.T) (transport.Transport, Peer)) {
 			_ = w.Close()
 		}()
 
-		// Let the write get stuck.  Close has to return either way.
-		time.Sleep(200 * time.Millisecond)
+		// Let the write get stuck.  One that is through by now would show
+		// nothing.
+		select {
+		case <-done:
+			t.Fatal("the write to a silent peer was not blocked")
+		case <-time.After(200 * time.Millisecond):
+		}
 		closeWithin(t, tr)
 
 		select {
@@ -275,6 +298,19 @@ func Run(t *testing.T, newPair func(t *testing.T) (transport.Transport, Peer)) {
 		tr.Upgrade()
 		pUp.Upgrade()
 		roundTrip(t, tr, peer, "<chunked-framing/>")
+
+		// closing a reader early skips the rest of its message there too
+		peer.Send("<skipped-message/>")
+		peer.Send("<next-message/>")
+		skipped, err := tr.MsgReader()
+		be.NilErr(t, err)
+		_, err = io.ReadFull(skipped, make([]byte, 4))
+		be.NilErr(t, err)
+		be.NilErr(t, skipped.Close())
+		next, err := tr.MsgReader()
+		be.NilErr(t, err)
+		be.Equal(t, "<next-message/>", readAll(t, next))
+		be.NilErr(t, next.Close())
 
 		// a closed writer stays closed in the new framing as well
 		w, err := tr.MsgWriter()

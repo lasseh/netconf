@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/lasseh/netconf"
 	"github.com/lasseh/netconf/rpc"
@@ -37,11 +38,12 @@ func ExampleGetConfig() {
 }
 
 // A change the standard way: lock the candidate, edit it, have the device
-// check it, commit, and give the candidate back as it was when any of that
-// fails.
+// check it, commit, and give the candidate back as it was when the device
+// refuses any of that.  examples/standard-edit is a whole program.
 func ExampleEditConfig() {
 	var session *netconf.Session // from netconf.Open
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 
 	change := func() error {
 		if err := (rpc.Lock{Target: rpc.Candidate}).Exec(ctx, session); err != nil {
@@ -50,8 +52,11 @@ func ExampleEditConfig() {
 			}
 			return err
 		}
+		// what gives the candidate back has to go out when ctx is over as well
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
 		defer func() {
-			if err := (rpc.Unlock{Target: rpc.Candidate}).Exec(ctx, session); err != nil {
+			if err := (rpc.Unlock{Target: rpc.Candidate}).Exec(cleanup, session); err != nil {
 				log.Printf("the candidate is still locked: %v", err)
 			}
 		}()
@@ -65,10 +70,14 @@ func ExampleEditConfig() {
 		}
 		if err == nil {
 			err = rpc.Commit{}.Exec(ctx, session)
+			var refused netconf.RPCErrors
+			if err != nil && !errors.As(err, &refused) {
+				return fmt.Errorf("may have been committed, look at the device before trying again: %w", err)
+			}
 		}
 		if err != nil {
 			// what was edited is not to stay behind for whoever locks next
-			if discard := (rpc.DiscardChanges{}).Exec(ctx, session); discard != nil {
+			if discard := (rpc.DiscardChanges{}).Exec(cleanup, session); discard != nil {
 				err = errors.Join(err, discard)
 			}
 		}
@@ -76,7 +85,7 @@ func ExampleEditConfig() {
 	}
 
 	if err := change(); err != nil {
-		log.Fatal(err)
+		log.Print(err)
 	}
 }
 

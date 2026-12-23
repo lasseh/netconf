@@ -125,12 +125,13 @@ const (
 	FormatJSONMinified Format = "json-minified"
 )
 
-// firstChild keeps the name of the first element it is given and drops the rest.
+// firstChild keeps the name of the first element it is given and drops the
+// rest.  A warning in the reply is not one: Reply.Warnings has it.
 type firstChild struct{ name string }
 
 // UnmarshalXML implements xml.Unmarshaler.
 func (f *firstChild) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
-	if f.name == "" {
+	if f.name == "" && start.Name.Local != "rpc-error" {
 		f.name = start.Name.Local
 	}
 	return d.Skip()

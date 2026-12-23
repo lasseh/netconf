@@ -177,11 +177,12 @@ queue had no room or the session is closing.
 An operation's name is its element name without a prefix, and `Close`
 reports `close-session`. A `junos.Change` committed under the lock reports
 `lock`, `load-configuration`, `get-configuration` for the compare,
-`commit-configuration` and `unlock`. With `Private`, `open-configuration`
+`get-commit-information`, `commit-configuration` and `unlock`. With `Private`, `open-configuration`
 and `close-configuration` replace `lock` and `unlock`. `Confirm` can add a
-second `commit-configuration`, and `DryRun` can replace the commit with
-`get-commit-information` and a `commit-configuration` check. A rollback
-before `unlock` shows as a second `load-configuration`.
+second `commit-configuration`, and `DryRun` replaces the commit with a
+`commit-configuration` check. A rollback before `unlock` shows as a second
+`load-configuration`. `Revert` adds `get-commit-information`,
+`load-configuration` and `commit-configuration`.
 
 The session calls the trace functions synchronously. `Notification` runs
 on the goroutine that reads from the device and holds up every reply

@@ -617,9 +617,7 @@ func TestKeepalive(t *testing.T) {
 // notifications and answers nothing there, <close-session> included, unless
 // "system services netconf notification interleave" is set.
 func TestNotifications(t *testing.T) {
-	if !setupSSH(t).ServerCaps().Has(":notification:1.0") {
-		t.Skip("the device does not advertise notifications, skipping test")
-	}
+	needs(t, setupSSH(t), ":notification:1.0")
 
 	notifs := make(chan netconf.Notification, 4096)
 	ctx, tr := dialSSH(t)
@@ -1349,9 +1347,10 @@ func TestJunosLoadPatchURLRescue(t *testing.T) {
 // probeGroup is the configuration group these tests work with.
 const probeGroup = "netconf-lib-probe"
 
-// commitSession returns a session for a test that commits.  The probe group
-// must not be there when the test begins, and is taken out of the
-// configuration when the test is over.
+// commitSession returns a session for a test that commits.  No confirmed
+// commit may be pending, nobody may have changes in the candidate and the probe
+// group must not be there when the test begins, and the group is taken out of
+// the configuration when the test is over.
 func commitSession(t *testing.T) *netconf.Session {
 	t.Helper()
 	onlyFlavor(t, "junos")
@@ -1360,11 +1359,20 @@ func commitSession(t *testing.T) *netconf.Session {
 	}
 
 	session := setupSSH(t)
+	skipIfCommitPending(t, session)
+	skipIfCandidateTaken(t, session)
 	probeAbsent(testCtx(t), t, session)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		_, err := junos.Change{Format: junos.FormatSet, Config: "delete groups " + probeGroup}.Apply(ctx, session)
+		remove := junos.Change{Format: junos.FormatSet, Config: "delete groups " + probeGroup}
+		_, err := remove.Apply(ctx, session)
+		if errors.Is(err, junos.ErrCommitPending) {
+			// none was pending when the test began, so it is the test's own
+			_, err = junos.CommitConfiguration{Check: true}.Exec(ctx, session)
+			be.NilErr(t, err)
+			_, err = remove.Apply(ctx, session)
+		}
 		be.NilErr(t, err)
 	})
 	return session
@@ -1425,12 +1433,12 @@ func ownNote(note string) string {
 	return strings.TrimSuffix(note, " synchronize")
 }
 
-// skipIfCommitPending skips a test that has Junos check a commit when a
-// confirmed commit is pending, see commitPending.
+// skipIfCommitPending skips a test that commits or has Junos check a commit
+// when a confirmed commit is pending, see commitPending.
 func skipIfCommitPending(t *testing.T, session *netconf.Session) {
 	t.Helper()
 	if commitPending(t, session) {
-		t.Skip("a confirmed commit waits for its confirmation and a commit check would confirm it, skipping test")
+		t.Skip("a confirmed commit waits for its confirmation and a commit or a commit check would confirm it, skipping test")
 	}
 }
 

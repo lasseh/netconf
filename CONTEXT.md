@@ -144,7 +144,7 @@ One configuration update on a Junos device that `junos.Change.Apply`
 carries out as a whole. `Apply` reserves the candidate, loads, compares
 and commits, and always releases it. See
 [Junos](docs/junos.md#changing-configuration).
-_Avoid_: transaction, push, deploy. The library never undoes a commit.
+_Avoid_: transaction, push, deploy.
 
 **Private copy**:
 A copy of the candidate that Junos gives one session, like "configure

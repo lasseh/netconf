@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"strings"
 	"testing"
@@ -11,40 +12,57 @@ import (
 	"github.com/lasseh/netconf"
 )
 
+// operations is every operation of the package, by its name.
+var operations = map[string]func(context.Context, *netconf.Session) error{
+	"get": func(ctx context.Context, s *netconf.Session) error {
+		_, err := Get{}.Exec(ctx, s)
+		return err
+	},
+	"get-config": func(ctx context.Context, s *netconf.Session) error {
+		_, err := GetConfig{Source: Running}.Exec(ctx, s)
+		return err
+	},
+	"edit-config":     EditConfig{Target: Candidate, Config: `<x/>`}.Exec,
+	"copy-config":     CopyConfig{Source: Running, Target: Startup}.Exec,
+	"delete-config":   DeleteConfig{Target: Startup}.Exec,
+	"lock":            Lock{Target: Candidate}.Exec,
+	"unlock":          Unlock{Target: Candidate}.Exec,
+	"partial-unlock":  PartialUnlock{LockID: 1}.Exec,
+	"validate":        Validate{Source: Candidate}.Exec,
+	"commit":          Commit{}.Exec,
+	"cancel-commit":   CancelCommit{}.Exec,
+	"discard-changes": DiscardChanges{}.Exec,
+	"kill-session":    KillSession{SessionID: 7}.Exec,
+	"partial-lock": func(ctx context.Context, s *netconf.Session) error {
+		_, err := PartialLock{Select: []string{"/x"}}.Exec(ctx, s)
+		return err
+	},
+	"create-subscription": CreateSubscription{}.Exec,
+}
+
+// Exec sends the operation that it is named for.
+func TestExec_SendsTheOperation(t *testing.T) {
+	for name, exec := range operations {
+		t.Run(name, func(t *testing.T) {
+			var sent string
+			sess := mockSession(t, `<ok/>`, func(req string) { sent = req })
+			_ = exec(t.Context(), sess) // not every one of them is answered with <ok/>
+			var rpc struct {
+				Operation struct{ XMLName xml.Name } `xml:",any"`
+			}
+			be.NilErr(t, xml.Unmarshal([]byte(sent), &rpc))
+			be.Equal(t, name, rpc.Operation.XMLName.Local)
+		})
+	}
+}
+
 // Every error of an operation starts with the name of the operation: what
 // the device refused, a session that is over and a context that is.  What is
 // underneath stays within reach of errors.Is and errors.As.
 func TestExec_ErrorsNameTheOperation(t *testing.T) {
 	const denied = `<rpc-error><error-type>protocol</error-type><error-tag>lock-denied</error-tag><error-severity>error</error-severity><error-message>held by session 7</error-message></rpc-error>`
 
-	ops := map[string]func(context.Context, *netconf.Session) error{
-		"get": func(ctx context.Context, s *netconf.Session) error {
-			_, err := Get{}.Exec(ctx, s)
-			return err
-		},
-		"get-config": func(ctx context.Context, s *netconf.Session) error {
-			_, err := GetConfig{Source: Running}.Exec(ctx, s)
-			return err
-		},
-		"edit-config":     EditConfig{Target: Candidate, Config: `<x/>`}.Exec,
-		"copy-config":     CopyConfig{Source: Running, Target: Startup}.Exec,
-		"delete-config":   DeleteConfig{Target: Startup}.Exec,
-		"lock":            Lock{Target: Candidate}.Exec,
-		"unlock":          Unlock{Target: Candidate}.Exec,
-		"partial-unlock":  PartialUnlock{LockID: 1}.Exec,
-		"validate":        Validate{Source: Candidate}.Exec,
-		"commit":          Commit{}.Exec,
-		"cancel-commit":   CancelCommit{}.Exec,
-		"discard-changes": DiscardChanges{}.Exec,
-		"kill-session":    KillSession{SessionID: 7}.Exec,
-		"partial-lock": func(ctx context.Context, s *netconf.Session) error {
-			_, err := PartialLock{Select: []string{"/x"}}.Exec(ctx, s)
-			return err
-		},
-		"create-subscription": CreateSubscription{}.Exec,
-	}
-
-	for name, exec := range ops {
+	for name, exec := range operations {
 		named := func(t *testing.T, err error) {
 			t.Helper()
 			be.Nonzero(t, err)

@@ -63,7 +63,8 @@ type Change struct {
 	// Comment is recorded with the commit.
 	Comment string
 
-	// Synchronize commits on both routing engines.
+	// Synchronize commits on both routing engines, and has a dry run check
+	// on both.
 	Synchronize bool
 
 	// Full has every process read the whole configuration again, see
@@ -103,7 +104,13 @@ type Change struct {
 	// The commit that takes the change back confirms it, so it keeps to the
 	// time to confirm as the confirmation does: nothing is sent once the
 	// time is up, as after a Verify that took all of it.  Junos may be going
-	// back by itself then, and rollback 1 be the change.
+	// back by itself then, and rollback 1 be the change.  The end of the
+	// context of Apply does not stop it: a Verify that fails for that reason
+	// has its change taken back too, and Apply returns when that is done or
+	// the time to confirm is up.
+	//
+	// The comment of that commit is "taken back: " and Comment, cut to what
+	// Junos takes, so FindCommit finds the token of a change on it.
 	//
 	// When the change was taken back the result says so, Reverted, and the
 	// error is that of Verify.  When it was not, the error says why next to
@@ -121,12 +128,8 @@ type Change struct {
 	// is committed.  Review is asked all the same.  Verify is not: there is
 	// no commit for it to look at.
 	//
-	// The check is a commit check, and Junos takes one for the confirmation
-	// of a confirmed commit that is pending, whoever made it.  So Apply reads
-	// the commit history before the check and sends none while a commit is
-	// pending: the error is ErrCommitPending then, and the result still says
-	// what the change would do.  A confirmed commit that somebody makes
-	// between that look and the check is confirmed all the same.
+	// The check is a commit check, which confirms a confirmed commit that is
+	// pending as a commit does, see Apply.
 	DryRun bool
 }
 
@@ -135,8 +138,8 @@ type ChangeResult struct {
 	// Diff is what the change does to the active configuration, in the
 	// patch format of the CLI's "show | compare".  It is empty when the load
 	// changed nothing, and nothing is committed then: the device has what
-	// was loaded already, or Junos made nothing of a patch, see LoadPatch,
-	// which Warnings tells.
+	// was loaded already, for good unless the error is ErrCommitPending, or
+	// Junos made nothing of a patch, see LoadPatch, which Warnings tells.
 	Diff string
 
 	// Committed says that the change is in the active configuration for
@@ -193,11 +196,14 @@ var ErrCandidateModified error = &refusal{"the candidate holds changes that nobo
 	return false
 }}
 
-// ErrCommitPending says that a dry run did not have its change checked,
-// because a confirmed commit waits for its confirmation on the device and
-// Junos would take the check for it, see Change.DryRun.  The error names who
-// made that commit.  Look for it with errors.Is.
-var ErrCommitPending = errors.New("a confirmed commit is pending and a commit check would confirm it")
+// ErrCommitPending says that nothing was committed or checked because a
+// confirmed commit waits for its confirmation on the device, and Junos takes
+// a commit or a commit check for it, from any session.  What was committed on
+// trial would stay for good then.  It is also the error when the load changed
+// nothing, as the device may be about to go back to a configuration without
+// it.  The error names who made the pending commit.  Look for it with
+// errors.Is, and try again once that commit was confirmed or went back.
+var ErrCommitPending = errors.New("a confirmed commit is pending, and a commit or a commit check would confirm it")
 
 // candidateModified is in the message of both refusals: "configuration
 // database modified" for the lock and "shared configuration database
@@ -222,9 +228,17 @@ var lockRetry = time.Second
 // when the context is over.  When it fails the error says so, and the
 // candidate stays reserved until the session is closed.
 //
-// The context covers everything else, Review and Verify included.  A commit
-// that it interrupts may still be carried out by Junos; the error is
-// ErrCommitUnknown then.
+// Junos takes a commit or a commit check for the confirmation of a confirmed
+// commit that is pending, whoever made it and from whatever session.  So Apply
+// reads the commit history before Review, and while a commit is pending it
+// ends with ErrCommitPending: nothing is committed or checked, and the result
+// says what the change would do.  The lock keeps everybody else from
+// committing after that.  A private copy does not, so a confirmed commit that
+// somebody makes between that look and the commit is confirmed all the same.
+//
+// The context covers everything else, Review and Verify included, but not
+// taking a change back, see Change.Revert.  A commit that it interrupts may
+// still be carried out by Junos; the error is ErrCommitUnknown then.
 //
 // Junos reserves the candidate for the session, not for the call: two
 // changes on one session at the same time would be one to Junos.  Apply them
@@ -234,6 +248,12 @@ func (c Change) Apply(ctx context.Context, session *netconf.Session) (result Cha
 	commit := CommitConfiguration{Comment: c.Comment, Confirm: c.Confirm, Synchronize: c.Synchronize, Full: c.Full}
 	if err := c.validate(load, commit); err != nil {
 		return result, err
+	}
+
+	// With the context over nothing is asked for, so nothing is given back:
+	// a lock or a private copy the caller has on the session stays.
+	if err := ctx.Err(); err != nil {
+		return result, fmt.Errorf("junos: %w", err)
 	}
 
 	if err := c.reserve(ctx, session); err != nil {
@@ -265,8 +285,16 @@ func (c Change) Apply(ctx context.Context, session *netconf.Session) (result Cha
 	if result.Diff, err = (CompareRollback{}).Exec(ctx, session); err != nil {
 		return result, step("compare", err)
 	}
+	dirty = result.Diff != ""
+
+	// A commit and a commit check both confirm a confirmed commit that waits,
+	// whoever made it.  Without a diff there is nothing to commit, but what
+	// the device has may be what it is about to take back.  Under the lock
+	// nobody else commits behind this look.
+	if err := nothingPending(ctx, session); err != nil {
+		return result, err
+	}
 	if result.Diff == "" {
-		dirty = false
 		return result, nil
 	}
 
@@ -277,10 +305,7 @@ func (c Change) Apply(ctx context.Context, session *netconf.Session) (result Cha
 	}
 
 	if c.DryRun {
-		if err := nothingPending(ctx, session); err != nil {
-			return result, err
-		}
-		reply, err := CommitConfiguration{Check: true}.Exec(ctx, session)
+		reply, err := CommitConfiguration{Check: true, Synchronize: c.Synchronize}.Exec(ctx, session)
 		note(reply)
 		if err != nil {
 			return result, step("commit check", err)
@@ -344,7 +369,7 @@ func nothingPending(ctx context.Context, session *netconf.Session) error {
 	if !newest.Time.IsZero() {
 		made += " at " + newest.Time.Format(time.RFC3339)
 	}
-	return fmt.Errorf("junos: commit check: %w: %s", ErrCommitPending, made)
+	return fmt.Errorf("junos: %w: %s", ErrCommitPending, made)
 }
 
 // validate refuses what cannot work before the candidate is taken for it.
@@ -546,7 +571,8 @@ func (c Change) revert(ctx context.Context, session *netconf.Session, sent time.
 	if !time.Now().Before(deadline) {
 		return false, false, errors.New("junos: the time to confirm is up")
 	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	// The end of the caller's context may be why Verify failed.
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 
 	// Rollback 1 is the configuration from before the change only while the
@@ -580,7 +606,7 @@ func revertComment(comment string) string {
 	if comment != "" {
 		s += ": " + comment
 	}
-	for len(s) > maxComment {
+	for writtenLen(s) > maxComment {
 		_, size := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-size]
 	}

@@ -1,9 +1,11 @@
 package ssh
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -200,4 +202,43 @@ func TestDialHost_KeyFilesAndAgent(t *testing.T) {
 			_ = srv.Wait(t)
 		})
 	}
+}
+
+// Keys that the ssh config names are often in the agent as well.  A device
+// that hangs up after a few keys must not be offered them twice: the key it
+// takes may come after them.
+func TestDialHost_KeyInFileAndAgent(t *testing.T) {
+	keyring := agent.NewKeyring()
+	var config bytes.Buffer
+	var last ssh.PublicKey
+	dir := t.TempDir()
+	for i := range 3 {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		be.NilErr(t, err)
+		be.NilErr(t, keyring.Add(agent.AddedKey{PrivateKey: priv}))
+		signer, err := ssh.NewSignerFromKey(priv)
+		be.NilErr(t, err)
+		last = signer.PublicKey()
+		if i == 2 {
+			break // this one is in the agent only
+		}
+		block, err := ssh.MarshalPrivateKey(priv, "")
+		be.NilErr(t, err)
+		file := filepath.Join(dir, fmt.Sprint(i))
+		be.NilErr(t, os.WriteFile(file, pem.EncodeToMemory(block), 0o600))
+		fmt.Fprintf(&config, "IdentityFile %s\n", file)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SSH_AUTH_SOCK", agentSocket(t, func(conn net.Conn) { _ = agent.ServeAgent(keyring, conn) }))
+	configFile := filepath.Join(dir, "config")
+	be.NilErr(t, os.WriteFile(configFile, config.Bytes(), 0o600))
+
+	srv := newTestServer(t)
+	requireKey(srv, "admin", last)
+	srv.config.MaxAuthTries = 3
+	srv.Serve(greet)
+	host, port := hostPort(t, srv.Addr())
+	tr, err := DialHost(t.Context(), host, WithPort(port), WithUser("admin"), WithSSHConfig(configFile), WithInsecureIgnoreHostKey())
+	be.NilErr(t, err)
+	be.NilErr(t, tr.Close())
 }

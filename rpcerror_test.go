@@ -228,6 +228,21 @@ func TestRPCErrorString(t *testing.T) {
 	}
 }
 
+// Junos writes line breaks around what it says, and a warning is one with them.
+func TestPaddedWarning(t *testing.T) {
+	reply, err := parseReply([]byte(`<rpc-reply xmlns="` + NetconfNamespace + `" message-id="1"><rpc-error>
+<error-severity>
+warning
+</error-severity>
+<error-message>
+statement not found
+</error-message>
+</rpc-error><ok/></rpc-reply>`))
+	be.NilErr(t, err)
+	be.Equal(t, 1, len(reply.Warnings))
+	be.Equal(t, SevWarning, reply.Warnings[0].Severity)
+}
+
 // errors.Is(err, netconf.ErrLockDenied) is what one writes first.
 func TestErrorsIsTag(t *testing.T) {
 	_, err := parseReply([]byte(junosCommitFailed))

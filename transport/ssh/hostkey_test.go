@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -248,10 +249,11 @@ func TestDialHost_HostKey(t *testing.T) {
 		be.NilErr(t, err)
 
 		cert := &ssh.Certificate{
-			Key:         rsaSigner.PublicKey(),
-			CertType:    ssh.HostCert,
-			KeyId:       "netconf-test",
-			ValidBefore: ssh.CertTimeInfinity,
+			Key:             rsaSigner.PublicKey(),
+			CertType:        ssh.HostCert,
+			KeyId:           "netconf-test",
+			ValidPrincipals: []string{"127.0.0.1"},
+			ValidBefore:     ssh.CertTimeInfinity,
 		}
 		be.NilErr(t, cert.SignCert(rand.Reader, newSigner(t)))
 		hostKey, err := ssh.NewCertSigner(cert, sha2)
@@ -298,4 +300,68 @@ func TestDialHost_HostKey(t *testing.T) {
 		readGreeting(t, tr)
 		be.NilErr(t, tr.Close())
 	})
+}
+
+// What the known hosts have of a device decides which of its host keys it is
+// asked for: with the authority a certificate of any type, with a key that key
+// and not a certificate of it, which the entry says nothing about.
+func TestDialHost_KnownHostsCertificates(t *testing.T) {
+	authority := newSigner(t)
+	ed := newSigner(t)
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	be.NilErr(t, err)
+	ec, err := ssh.NewSignerFromKey(ecKey)
+	be.NilErr(t, err)
+
+	certified := func(t *testing.T, key ssh.Signer) ssh.Signer {
+		cert := &ssh.Certificate{
+			Key:             key.PublicKey(),
+			CertType:        ssh.HostCert,
+			ValidPrincipals: []string{"127.0.0.1"},
+			ValidBefore:     ssh.CertTimeInfinity,
+		}
+		be.NilErr(t, cert.SignCert(rand.Reader, authority))
+		signer, err := ssh.NewCertSigner(cert, key)
+		be.NilErr(t, err)
+		return signer
+	}
+	const trusted = "@cert-authority "
+	line := knownhosts.Line([]string{"127.0.0.1"}, authority.PublicKey())
+	other := knownhosts.Line([]string{"127.0.0.1"}, newKey(t))
+
+	tests := []struct {
+		name  string
+		keys  []ssh.Signer // of the device
+		known string
+		fails bool
+	}{
+		{"a certificate of the type of the authority", []ssh.Signer{ed, certified(t, ed)}, trusted + line, false},
+		{"a certificate of another type", []ssh.Signer{ec, certified(t, ec)}, trusted + line, false},
+		{"the key of a device that has a certificate too", []ssh.Signer{ed, certified(t, ed)},
+			knownhosts.Line([]string{"127.0.0.1"}, ed.PublicKey()), false},
+		{"the authority and another key", []ssh.Signer{ec, certified(t, ec)}, other + "\n" + trusted + line, false},
+		{"the authority, and a device without a certificate", []ssh.Signer{ed}, trusted + line, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home, _ := sshHome(t)
+			be.NilErr(t, os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte("# devices\n"+tc.known+"\n"), 0o600))
+			srv := newTestServer(t)
+			srv.config = &ssh.ServerConfig{NoClientAuth: true}
+			for _, key := range tc.keys {
+				srv.config.AddHostKey(key)
+			}
+			srv.Serve(greet)
+			host, port := hostPort(t, srv.Addr())
+
+			tr, err := DialHost(t.Context(), host, WithPort(port), WithUser("admin"), WithPassword(""))
+			if tc.fails {
+				var keyErr *knownhosts.KeyError
+				be.True(t, errors.As(err, &keyErr))
+				return
+			}
+			be.NilErr(t, err)
+			be.NilErr(t, tr.Close())
+		})
+	}
 }

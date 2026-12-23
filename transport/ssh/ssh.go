@@ -276,6 +276,7 @@ func dial(ctx context.Context, network string, hops []hop, connect dialFunc, com
 	// stop() returning false means the context already fired and the AfterFunc
 	// closed (or is closing) the connection, so the transport is dead.
 	if !stop() {
+		_ = t.Close() // its goroutines wait for that
 		_ = first.Close()
 		return nil, interrupted(ctx.Err())
 	}
@@ -462,9 +463,11 @@ func newTransport(client *ssh.Client, conn io.Closer, command string, refused *a
 		_ = sess.Close()
 	}()
 
+	// The writing side first: closing the other wakes the reader, which must
+	// not find that it can still write.
 	t.release = func() {
-		_ = inR.Close()
 		_ = outW.Close()
+		_ = inR.Close()
 	}
 	t.framer = transport.NewFramer(inR, outW)
 	return t, nil
@@ -555,14 +558,19 @@ func (t *Transport) because(err error) error {
 	return err
 }
 
-// keepalive probes the peer every interval and closes the transport once
-// maxMissed consecutive probes went unanswered.  It returns when the
+// keepalive probes the peer every interval and closes the transport once a
+// probe went unanswered for maxMissed intervals.  It returns when the
 // transport is closed.
 func (t *Transport) keepalive(interval time.Duration, maxMissed int) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	missed := 0
+	// One probe is out at a time: SendRequest gives an answer to the oldest
+	// that waits, so that of a slow peer would count for a later probe.  The
+	// channel is buffered for a probe that nobody waits for any more, which
+	// ends with the connection.
+	reply := make(chan error, 1)
+	waiting, missed := false, 0
 	for {
 		select {
 		case <-t.closed:
@@ -570,32 +578,30 @@ func (t *Transport) keepalive(interval time.Duration, maxMissed int) {
 		case <-ticker.C:
 		}
 
-		// SendRequest has no deadline, so bound each probe by the interval.
-		// The buffered channel lets an abandoned probe finish on its own
-		// once the connection is closed.
-		reply := make(chan error, 1)
-		go func() {
-			_, _, err := t.c.SendRequest("keepalive@openssh.com", true, nil)
-			reply <- err
-		}()
-
 		select {
-		case <-t.closed:
-			return
 		case err := <-reply:
 			if err != nil {
 				_ = t.Close()
 				return
 			}
-			missed = 0
-		case <-time.After(interval):
-			missed++
-			if missed >= maxMissed {
-				gaveUp := fmt.Errorf("%w: %d probes in a row went unanswered for %s each", ErrKeepalive, missed, interval)
-				t.gaveUp.Store(&gaveUp)
-				_ = t.Close()
-				return
-			}
+			waiting, missed = false, 0
+		default:
+		}
+		if !waiting {
+			waiting = true
+			ticker.Reset(interval) // a whole one, also when this tick was late
+			go func() {
+				_, _, err := t.c.SendRequest("keepalive@openssh.com", true, nil)
+				reply <- err
+			}()
+			continue
+		}
+		missed++
+		if missed >= maxMissed {
+			gaveUp := fmt.Errorf("%w: no answer to a probe for %d intervals of %s", ErrKeepalive, missed, interval)
+			t.gaveUp.Store(&gaveUp)
+			_ = t.Close()
+			return
 		}
 	}
 }

@@ -1148,6 +1148,8 @@ func TestUnreadableReplyToOpenOrClose(t *testing.T) {
 [edit system]
 +  host-name router1;
 </configuration-output></configuration-information>`
+				case strings.HasPrefix(op, "<get-commit-information"):
+					return `<commit-information></commit-information>`
 				}
 				return ``
 			})

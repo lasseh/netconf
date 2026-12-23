@@ -51,11 +51,11 @@ const (
 	// Running configuration datastore. Required by RFC6241.
 	Running Datastore = "running"
 
-	// Candidate configuration configuration datastore.  Supported with the
+	// Candidate configuration datastore.  Supported with the
 	// `:candidate` capability defined in RFC6241 section 8.3.
 	Candidate Datastore = "candidate"
 
-	// Startup configuration configuration datastore.  Supported with the
+	// Startup configuration datastore.  Supported with the
 	// `:startup` capability defined in RFC6241 section 8.7.
 	Startup Datastore = "startup"
 )
@@ -76,7 +76,9 @@ func (u URL) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 }
 
 // Config is an inline configuration payload used as an operation source.
-// Payload may be a raw XML string, []byte, or any xml-marshalable value.
+// Payload may be a raw XML string, []byte, or any xml-marshalable value.  With
+// a nil Payload the operation fails before anything is sent.  Payload "" is an
+// empty configuration.
 type Config struct {
 	Payload any
 }
@@ -86,6 +88,9 @@ func (Config) isSource() {}
 // MarshalXML encodes the caller's start element (e.g. <source>) containing a
 // <config> child wrapping Payload.
 func (c Config) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if c.Payload == nil {
+		return errors.New("the payload of a config cannot be nil")
+	}
 	if err := e.EncodeToken(start); err != nil {
 		return err
 	}
@@ -136,7 +141,8 @@ func (op GetConfig) MarshalXML(e *xml.Encoder, _ xml.StartElement) error {
 }
 
 // Exec issues the operation on session and returns the configuration: the
-// content of the reply's <data> element.
+// content of the reply's <data> element.  For a namespace prefix declared
+// outside it, see [Get.Exec].
 func (op GetConfig) Exec(ctx context.Context, session *netconf.Session) ([]byte, error) {
 	return data(ctx, session, op, "get-config")
 }
@@ -219,7 +225,7 @@ const (
 type TestOption string
 
 const (
-	// TestThenSet will validate the configuration and only if is is valid then
+	// TestThenSet will validate the configuration and only if it is valid then
 	// apply the configuration to the datastore.
 	TestThenSet TestOption = "test-then-set"
 
@@ -290,6 +296,20 @@ func (rpc EditConfig) MarshalXML(e *xml.Encoder, _ xml.StartElement) error {
 		ErrorOption:      rpc.ErrorOption,
 	}
 
+	// a pointer to one of the two types with a meaning of their own
+	switch v := rpc.Config.(type) {
+	case *Config:
+		if v == nil {
+			return errors.New("edit-config: config cannot be nil")
+		}
+		rpc.Config = *v
+	case *URL:
+		if v == nil {
+			return errors.New("edit-config: config cannot be nil")
+		}
+		rpc.Config = *v
+	}
+
 	if _, explicit := rpc.Config.(Config); !explicit && rpc.Config != nil &&
 		rpc.DefaultOperation == ReplaceConfig && xmlutil.IsEmpty(rpc.Config) {
 		return errors.New("edit-config: an empty config with default-operation replace would empty the target")
@@ -325,10 +345,10 @@ func (rpc EditConfig) Exec(ctx context.Context, session *netconf.Session) error 
 //
 // A `<config>` element defining a full config can be used as the source.
 //
-// If a device supports the `:url` capability than a [URL] object can be used
+// If a device supports the `:url` capability then a [URL] object can be used
 // for the source or target datastore.
 //
-// [RFC6241 7.3] https://www.rfc-editor.org/rfc/rfc6241.html#section-7.3
+// [RFC6241 7.3]: https://www.rfc-editor.org/rfc/rfc6241.html#section-7.3
 type CopyConfig struct {
 	Source       Source
 	Target       Target

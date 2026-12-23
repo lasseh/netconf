@@ -15,6 +15,7 @@ import (
 	"github.com/carlmjohnson/be"
 
 	"github.com/lasseh/netconf"
+	"github.com/lasseh/netconf/junos"
 	"github.com/lasseh/netconf/rpc"
 )
 
@@ -93,6 +94,34 @@ func probeAbsent(ctx context.Context, t *testing.T, session *netconf.Session) {
 		t.Fatalf("the device runs configuration named %q that this test did not make, and the test would change it and take it out; "+
 			"if a run that was cut short left it, take it out by hand (on Junos: delete groups %s)", probeGroup, probeGroup)
 	}
+}
+
+// needs skips the test on a device without a capability.  The netopeer2 of
+// the compose file has everything the suite asks for, so one that it does not
+// advertise is a fault: of its build, or of how the library reads the hello.
+func needs(t *testing.T, session *netconf.Session, capability string) {
+	t.Helper()
+	switch {
+	case session.ServerCaps().Has(capability):
+	case os.Getenv("NETCONF_DUT_FLAVOR") == "netopeer2":
+		t.Fatalf("netopeer2 does not advertise %s", capability)
+	default:
+		t.Skipf("the device does not advertise %s, skipping test", capability)
+	}
+}
+
+// skipIfCandidateTaken skips a test that loads into the candidate or discards
+// it when that would mix with somebody's work: a device does not lock a
+// candidate that another session has locked, or that has changes in it.
+func skipIfCandidateTaken(t *testing.T, session *netconf.Session) {
+	t.Helper()
+	ctx := testCtx(t)
+	err := rpc.Lock{Target: rpc.Candidate}.Exec(ctx, session)
+	if errors.Is(err, netconf.ErrLockDenied) || errors.Is(err, junos.ErrCandidateModified) {
+		t.Skipf("the candidate is not free, skipping test: %v", err)
+	}
+	be.NilErr(t, err)
+	be.NilErr(t, rpc.Unlock{Target: rpc.Candidate}.Exec(ctx, session))
 }
 
 // mayLoad skips the test unless the device may be loaded into, and mayCommit
@@ -177,9 +206,7 @@ func TestGetConfigSubtreeFilter(t *testing.T) {
 // cancel a confirmed commit, one is made and cancelled.
 func TestEditConfigCandidate(t *testing.T) {
 	session := setupSSH(t)
-	if !session.ServerCaps().Has(":candidate:1.0") {
-		t.Skip("the device does not advertise :candidate, skipping test")
-	}
+	needs(t, session, ":candidate:1.0")
 	cfg := harmless(t)
 	mayLoad(t)
 	if os.Getenv("NETCONF_DUT_FLAVOR") == "junos" {
@@ -239,9 +266,7 @@ func TestEditConfigCandidate(t *testing.T) {
 	})
 
 	t.Run("confirmed commit, cancelled", func(t *testing.T) {
-		if !session.ServerCaps().Has(":confirmed-commit:1.1") {
-			t.Skip("the device does not advertise :confirmed-commit:1.1, skipping test")
-		}
+		needs(t, session, ":confirmed-commit:1.1")
 		if !mayCommit() {
 			t.Skip("NETCONF_DUT_CHANGE_COMMIT not set, skipping test")
 		}
@@ -259,9 +284,7 @@ func TestEditConfigCandidate(t *testing.T) {
 // the next one.
 func TestCommitPersist(t *testing.T) {
 	first := setupSSH(t)
-	if !first.ServerCaps().Has(":confirmed-commit:1.1") {
-		t.Skip("the device does not advertise :confirmed-commit:1.1, skipping test")
-	}
+	needs(t, first, ":confirmed-commit:1.1")
 	cfg := harmless(t)
 	if !mayCommit() {
 		t.Skip("NETCONF_DUT_CHANGE_COMMIT not set, skipping test")
@@ -270,6 +293,7 @@ func TestCommitPersist(t *testing.T) {
 	ctx := changeCtx(t)
 	value := "std-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	kept, cancelled := value+"-kept", value+"-cancelled"
+	skipIfCandidateTaken(t, first)
 	probeAbsent(ctx, t, first)
 
 	defer func() {
@@ -354,9 +378,7 @@ func TestCommitPersist(t *testing.T) {
 // commit as far as the gates go.
 func TestEditConfigRunning(t *testing.T) {
 	session := setupSSH(t)
-	if !session.ServerCaps().Has(":writable-running:1.0") {
-		t.Skip("the device does not advertise :writable-running, skipping test")
-	}
+	needs(t, session, ":writable-running:1.0")
 	cfg := harmless(t)
 	if !mayCommit() {
 		t.Skip("NETCONF_DUT_CHANGE_COMMIT not set, skipping test")
@@ -391,12 +413,8 @@ func TestEditConfigRunning(t *testing.T) {
 // as running was before.
 func TestCopyConfigStartup(t *testing.T) {
 	session := setupSSH(t)
-	if !session.ServerCaps().Has(":startup:1.0") {
-		t.Skip("the device does not advertise :startup, skipping test")
-	}
-	if !session.ServerCaps().Has(":writable-running:1.0") {
-		t.Skip("the device does not advertise :writable-running, which the test writes with, skipping test")
-	}
+	needs(t, session, ":startup:1.0")
+	needs(t, session, ":writable-running:1.0")
 	cfg := harmless(t)
 	if !mayCommit() {
 		t.Skip("NETCONF_DUT_CHANGE_COMMIT not set, skipping test")

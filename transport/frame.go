@@ -32,6 +32,10 @@ type Framer struct {
 	chunkFraming bool
 	activeReader bool
 	activeWriter bool
+
+	// readErr is why a message could not be read to its end.  Where the next
+	// one starts is not known then, so there is none.
+	readErr error
 }
 
 // NewFramer return a new Framer to be used against the given io.Reader and io.Writer.
@@ -44,10 +48,9 @@ func NewFramer(r io.Reader, w io.Writer) *Framer {
 	}
 }
 
-// DebugCapture will copy all *framed* input/output to the given
-// `io.Writers` for sent or recv data.  Either sent or recv can be nil to not
-// capture any data.  Useful for displaying to a screen or capturing to a file
-// for debugging.
+// DebugCapture copies what is received to input and what is sent to output,
+// with its framing.  Either can be nil.  A writer that fails misses data, and
+// the messages go on without it.
 //
 // This needs to be called before `MsgReader` or `MsgWriter`.
 func (f *Framer) DebugCapture(input, output io.Writer) {
@@ -62,12 +65,20 @@ func (f *Framer) DebugCapture(input, output io.Writer) {
 	}
 
 	if input != nil {
-		f.br = bufio.NewReader(io.TeeReader(f.r, input))
+		f.br = bufio.NewReader(io.TeeReader(f.r, lossy{input}))
 	}
 
 	if output != nil {
-		f.bw = bufio.NewWriterSize(io.MultiWriter(f.w, output), writeBlock)
+		f.bw = bufio.NewWriterSize(io.MultiWriter(f.w, lossy{output}), writeBlock)
 	}
+}
+
+// lossy is a writer whose errors stay with it.
+type lossy struct{ w io.Writer }
+
+func (l lossy) Write(p []byte) (int, error) {
+	_, _ = l.w.Write(p)
+	return len(p), nil
 }
 
 // Upgrade will cause the Framer to switch from End-of-Message framing to
@@ -79,13 +90,16 @@ func (f *Framer) Upgrade() {
 	f.chunkFraming = true
 }
 
-func (f *Framer) closeReader() {
+// closeReader ends the message that is read.  err is why it was not read to its
+// end, if it was not.
+func (f *Framer) closeReader(err error) {
 	if f == nil {
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.activeReader = false
+	f.readErr = err
 }
 
 func (f *Framer) closeWriter() {
@@ -100,13 +114,17 @@ func (f *Framer) closeWriter() {
 // MsgReader returns a reader for the next message, in the framing in effect
 // when it is called.  The reader reports io.EOF at the end of the message and
 // must be closed before the next one can be read; closing it early skips the
-// rest of the message.
+// rest of the message.  After a message that could not be read to its end,
+// MsgReader fails with the error of that one.
 func (f *Framer) MsgReader() (io.ReadCloser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if f.activeReader {
 		return nil, ErrStreamBusy
+	}
+	if f.readErr != nil {
+		return nil, f.readErr
 	}
 	f.activeReader = true
 
@@ -207,6 +225,7 @@ func (r *chunkedReader) readHeader() (uint32, error) {
 
 		return 0, nil // Signal end of message with 0 chunk size
 	}
+	// RFC6242 ABNF: chunk-size = pos-digit *DIGIT
 	if marker[2] < '1' || marker[2] > '9' {
 		return 0, ErrMalformedChunk
 	}
@@ -231,17 +250,6 @@ func (r *chunkedReader) readHeader() (uint32, error) {
 
 	// Cut off the '\n' from the end for parsing
 	digits := line[:len(line)-1]
-
-	// If the line was just "\n", digits is empty (chunks must have size)
-	if len(digits) == 0 {
-		return 0, ErrMalformedChunk
-	}
-
-	// RFC6242 ABNF: chunk-size = pos-digit *DIGIT. Leading zeros (and a bare
-	// "0") are not allowed.
-	if digits[0] == '0' {
-		return 0, ErrMalformedChunk
-	}
 
 	var chunkSize uint32
 	for _, c := range digits {
@@ -314,13 +322,13 @@ func (r *chunkedReader) Read(p []byte) (int, error) {
 	return n, r.err
 }
 
-func (r *chunkedReader) Close() error {
+func (r *chunkedReader) Close() (err error) {
 	if r.r == nil {
 		return nil
 	}
 	defer func() {
 		r.r = nil
-		r.f.closeReader()
+		r.f.closeReader(err)
 	}()
 
 	// Drain the rest of the chunks until we hit the end-of-chunks marker
@@ -531,13 +539,13 @@ func unexpectedEOF(err error) error {
 	return err
 }
 
-func (r *markedReader) Close() error {
+func (r *markedReader) Close() (err error) {
 	if r.r == nil {
 		return nil
 	}
 	defer func() {
 		r.r = nil
-		r.f.closeReader()
+		r.f.closeReader(err)
 	}()
 
 	// If we have already read to the end, nothing to do

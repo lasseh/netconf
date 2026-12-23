@@ -21,6 +21,7 @@ func budgetSession(t *testing.T, hello, notification string, budget int64, opts 
 
 	wire, dev := netconftest.NewWire(t)
 	stop, stopped := make(chan struct{}), make(chan struct{})
+	sent := 0
 	go func() {
 		defer close(stopped)
 		_, _ = dev.Recv()
@@ -34,6 +35,7 @@ func budgetSession(t *testing.T, hello, notification string, budget int64, opts 
 			if dev.WriteRaw(notification+"]]>]]>") != nil {
 				return
 			}
+			sent++
 		}
 	}()
 
@@ -58,13 +60,21 @@ func budgetSession(t *testing.T, hello, notification string, budget int64, opts 
 		if dropped > 0 {
 			close(stop)
 			<-stopped
-			// the last message on its way through the session
-			time.Sleep(50 * time.Millisecond)
-			return sess
+			break
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("the queue never filled up")
+	// until the last message is through the session: one is with the handler,
+	// the others wait or were dropped
+	for ; time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		sess.notif.mu.Lock()
+		through := 1 + len(sess.notif.queue) - sess.notif.head + sess.notif.dropped
+		sess.notif.mu.Unlock()
+		if through == sent {
+			return sess
+		}
+	}
+	t.Fatal("the queue never filled up, or a message never came through")
 	return nil
 }
 
