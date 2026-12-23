@@ -14,8 +14,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reported success. That goes for a change that finds nothing to commit as
   well, since the device may be about to go back. `Apply` reads the commit
   history once more for it, after the compare and before `Review`, so the
-  login class has to permit that. The text of `ErrCommitPending` names the
-  commit next to the commit check.
+  login class has to permit that. The pending commit can be the caller's own,
+  from an attempt that timed out: look for its token with `FindCommit` before
+  you take `ErrCommitPending` for a change that is not on the device. The text
+  of `ErrCommitPending` names the commit next to the commit check.
 - `Change.Revert` takes the change back also when the context of `Apply` has
   ended, as it has when `Verify` ran out of time. The change stayed in effect
   until Junos went back by itself. `Apply` can so return later than its context
