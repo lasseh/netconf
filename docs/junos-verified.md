@@ -23,8 +23,8 @@ here.
 | --- | --- | --- |
 | EX4100 | Junos 25.4R1-S1.7 | Captured replies. No integration run is recorded. |
 | vJunos-router | Junos 26.2R1.7 | Captured replies and integration runs. For chunked framing, see [Which tests ran over chunked framing](#which-tests-ran-over-chunked-framing). |
-| vJunos-switch | Junos 26.2R1.7 | Captured errors and refusals. Integration runs, with and without `rfc-compliant`. |
-| vJunosEvolved | Junos OS Evolved 26.2R1.7 | Captured errors and refusals. Integration runs, with and without `rfc-compliant`. Notification content differs from Junos. |
+| vJunos-switch | Junos 26.2R1.7 | Captured errors and refusals. Integration runs, with and without `rfc-compliant`, and over chunked framing. |
+| vJunosEvolved | Junos OS Evolved 26.2R1.7 | Captured errors and refusals. Integration runs, with and without `rfc-compliant`, and over chunked framing. Notification content differs from Junos. |
 | vJunos-router | Junos 23.4R2-S2.1 | Every integration test passed. No chunked framing. |
 | netopeer2 | 2.8.7 where recorded | The CI target for standard NETCONF, chunked framing, and the `ncssh` and `nccmd` transports. Not evidence for Junos. |
 
@@ -296,6 +296,11 @@ Every test passed over end-of-message framing on vJunos-router 26.2 as
 well. For chunked framing, see
 [Which tests ran over chunked framing](#which-tests-ran-over-chunked-framing).
 
+The newest of these runs are of v0.1.4 on 2026-12-24, on vJunos-router,
+vJunos-switch and vJunosEvolved 26.2R1.7, with neither `rfc-compliant` nor
+notifications set. On vJunosEvolved, `TestJunosChangeCommitFull` was a run
+of its own.
+
 Each device was reached through an OpenSSH jump host. Junos OS Evolved 26.2
 sends no notification about a commit.
 
@@ -387,18 +392,17 @@ says what it means for callers.
 
 ### Which tests ran over chunked framing
 
-- On vJunos-router 26.2, the tests that commit and the notification test
-  passed with an earlier chunk writer, which sent each message as one
-  chunk. No run of them with the current one is recorded.
-- Every other test passed there with the current chunks and the turn, when
-  each chunk was a write of its own. With writes of 32768 bytes, as now,
-  `TestRequestSizes` passed in 31 runs of 31, with requests of every size
-  around 4096, 8192 and 65536 bytes, and 5496 pairs of requests from two
-  goroutines were answered. One pair was not answered within five minutes.
-  The cause is not known. The path to the lab stalled at other times that
-  day.
-- On vJunos-switch and vJunosEvolved 26.2, the tests that commit nothing
-  passed with the earlier writer, except three that did not run.
+- The whole suite at v0.1.4, commits and notifications included, passed on
+  2026-12-24 on vJunos-router, vJunos-switch and vJunosEvolved 26.2R1.7, in
+  one run each, with `rfc-compliant`, `version-1.1` and
+  `notification interleave` set. Three tests skipped, for capabilities that
+  Junos does not advertise. `TestJunosChangeCommitFull` was left out on
+  vJunosEvolved.
+- On vJunos-router 26.2, `TestRequestSizes` passed in 31 runs of 31, with
+  requests of every size around 4096, 8192 and 65536 bytes, and 5496 pairs
+  of requests from two goroutines were answered. One pair was not answered
+  within five minutes. The cause is not known. The path to the lab stalled
+  at other times that day.
 - CI runs the whole suite against netopeer2 on every push.
 
 ## Standard operations and reported quirks
